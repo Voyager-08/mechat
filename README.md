@@ -2,6 +2,9 @@
 
 基于 Qt / C++ 开发的跨平台即时通讯系统（C/S 架构）。客户端运行于 Windows 桌面，服务端部署在 Linux（可运行于 Arm 设备），两端通过 **TCP 长连接 + 自定义二进制帧 + Protobuf** 完成登录注册、好友管理、实时私聊、离线消息、心跳保活和头像传输。
 
+> 本仓库只是把客户端与服务端两个项目整合到一起，方便联调与阅读。
+> 客户端原仓库：<https://github.com/Voyager-08/meChatClient>
+
 - 客户端：C++17 · Qt 6 · QWidget · Model/View · SQLite
 - 服务端：C++17 · Qt 5 · QTcpServer · SQLite · 单线程事件驱动
 - 通信：TCP 长连接，8 字节定长包头（Magic + 长度 + CRC16），包体为 Protobuf `Packet`
@@ -82,15 +85,17 @@ mechat/
 │   ├── images/                   # 图标、默认头像、用户头像
 │   ├── Data/loginInfo/           # 登录历史
 │   ├── sqlite/                   # 本地数据库文件
-│   └── CmakeLists.txt
+│   ├── .vscode/                  # 本工程的编辑器配置（任务 / 调试 / IntelliSense）
+│   ├── scripts/build.ps1         # 环境探测、构建、部署、运行脚本
+│   ├── AGENTS.md                 # 面向 AI 编码代理的工程约定
+│   └── CMakeLists.txt
 ├── meChatServer/                 # Linux 服务端（Qt 5）
 │   ├── src/
 │   │   ├── main.cpp              # 入口，监听 6452
 │   │   ├── chatserver.*          # 连接管理、消息分发
 │   │   ├── database.*            # SQLite 连接
 │   │   ├── protocol.*            # 二进制帧打包 / 解包、CRC16
-│   │   ├── message.proto         # 构建实际使用的 Protobuf 定义
-│   │   └── protocol/message.proto# 历史协议副本（见已知限制）
+│   │   └── message.proto         # 构建实际使用的 Protobuf 定义
 │   ├── CMakeLists.txt
 │   └── make.sh                   # Linux 一键构建并启动
 ├── .gitignore
@@ -147,7 +152,7 @@ mechat/
 - 客户端：`meChatClient/src/network/message.proto`
 - 服务端：`meChatServer/src/message.proto`（CMake 实际编译此文件）
 
-> 修改协议时两处必须同步并重新构建。`meChatServer/src/protocol/message.proto` 是历史副本，当前不参与构建，建议后续合并删除。
+> 修改协议时两处必须同步并重新构建。
 
 ### 典型登录流程
 
@@ -262,6 +267,16 @@ $env:MECHAT_SERVER_PORT = "6452"
 
 未设置时默认连接 `127.0.0.1:6452`。
 
+### 在 Trae / VS Code 中开发
+
+构建相关配置都放在 `meChatClient/` 内部（`.vscode/` 与 `scripts/build.ps1`），仓库根目录只保留两个工程和说明：
+
+1. 用 Trae 打开 **`meChatClient` 目录**，按提示安装推荐扩展（C/C++、CMake Tools）。
+2. 运行任务 `环境: 写入用户环境变量`：脚本会自动探测 Qt / CMake / Ninja / MinGW / Protobuf，并把 `QTDIR`、`PROTOBUF_ROOT`、`MECHAT_GDB` 及工具目录写入当前用户环境变量，之后重启 Trae 生效。
+3. `Ctrl+Shift+B` 运行 `构建: 客户端 (Release)`（含 windeployqt 部署 Qt 运行库）；任务 `运行: 客户端` 直接启动；F5 使用 `调试客户端 (Debug + gdb)` 断点调试。
+
+`powershell -ExecutionPolicy Bypass -File meChatClient/scripts/build.ps1 -ListEnv` 可随时查看依赖探测结果，缺少依赖时会打印对应安装命令。
+
 ## 配置项
 
 | 配置 | 位置 | 默认值 |
@@ -298,17 +313,15 @@ $env:MECHAT_SERVER_PORT = "6452"
 - **在线状态上报**：服务端 `USER_STATUS` 广播已实现，但客户端尚未主动上报状态，实际在线状态以登录 / 断连为准。
 - **文件传输未接入**：客户端“朋友圈 / 收藏”为界面占位，普通文件发送信号未连接到网络层；头像上传已实现。
 - **离线消息无 ACK**：拉取好友列表时一次性补发并立即删除，若客户端中途断开可能丢消息，后续可加入序列号与确认重传。
-- **协议定义重复**：服务端存在 `src/message.proto` 与 `src/protocol/message.proto` 两份，需保持一致或合并。
 - **明文 TCP**：当前未启用 TLS，公网部署需自行加一层安全通道。
 - **两端 Qt 版本不同**：客户端 Qt 6、服务端 Qt 5，需分别准备构建环境。
 
 ## 相关文档
 
 - 客户端架构与实现细节：[`meChatClient/README.md`](meChatClient/README.md)
+- 面向 AI 编码代理的工程约定（构建 / 运行 / 架构约束）：[`meChatClient/AGENTS.md`](meChatClient/AGENTS.md)
 - 客户端项目介绍与面试要点：[`meChatClient/PROJECT_INTRO.md`](meChatClient/PROJECT_INTRO.md)
 - 服务端构建与配置：[`meChatServer/README.md`](meChatServer/README.md)
-
-> 说明：`meChatServer/README.md` 中的“通信协议（JSON）”章节为早期版本描述，实际协议已改为二进制帧 + Protobuf，请以本 README 为准。
 
 ## 许可证
 

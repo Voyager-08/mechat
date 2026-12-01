@@ -1,5 +1,8 @@
 # meChat 即时通讯客户端
 
+> 本目录是 meChat 客户端的原始项目。当前仓库把它与服务端（`../meChatServer`）整合在一起，方便联调与阅读；客户端代码仍以原仓库为准。
+> 原仓库地址：<https://github.com/Voyager-08/meChatClient>
+
 ## 项目概述
 
 基于 Qt/C++ 开发的跨平台即时通讯应用，采用现代化的软件架构设计，实现了高内聚、低耦合的系统结构。
@@ -128,6 +131,8 @@ src/
 
 客户端运行在 Windows，使用 Qt 6、C++17 和 Protobuf。构建环境需要 CMake、对应编译器，以及 Qt 6 的 Core、Widgets、Sql、Network 模块和 Protobuf（含 `protoc`、C++ runtime）。CMake 使用系统/工具链中的包配置，不再依赖开发机上的固定盘符路径。
 
+本目录自带 `.vscode` 与 `scripts/build.ps1`：用 Trae 打开本目录后，运行任务 `环境: 写入用户环境变量` 完成依赖探测，随后 `Ctrl+Shift+B` 即可编译、`运行: 客户端` 直接启动。详见 [`AGENTS.md`](AGENTS.md)。
+
 ```powershell
 cmake -S . -B build -DCMAKE_PREFIX_PATH="C:\Qt\6.5.3\mingw_64;C:\deps\protobuf"
 cmake --build build --config Release
@@ -145,6 +150,6 @@ $env:MECHAT_SERVER_PORT = "6452"
 
 ## 与 Linux 服务端的协议
 
-客户端通过 TCP 长连接通信，双方使用 `src/network/message.proto` 定义的 Protobuf `Packet`。每帧为 8 字节头部和 Protobuf body：Magic `0xABCD`（2 字节，大端）、body 长度（4 字节，大端）、CRC16/Modbus（2 字节，大端）和 body。服务端的协议定义位于 `../meChatServer/src/protocol/message.proto`；新增或变更消息时必须同步两份定义并重新构建两端。当前支持登录/注册、用户资料、好友列表与管理、聊天、心跳、离线消息和头像传输。
+客户端通过 TCP 长连接通信，双方使用 `src/network/message.proto` 定义的 Protobuf `Packet`。每帧为 8 字节头部和 Protobuf body：Magic `0xABCD`（2 字节，大端）、body 长度（4 字节，大端）、CRC16/Modbus（2 字节，大端）和 body。服务端的协议定义位于 `../meChatServer/src/message.proto`；新增或变更消息时必须同步两份定义并重新构建两端。当前支持登录/注册、用户资料、好友列表与管理、聊天、心跳、离线消息和头像传输。
 
 Linux 服务端构建、启动、数据库初始化和防火墙配置见 [`../meChatServer/README.md`](../meChatServer/README.md)。

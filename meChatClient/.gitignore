@@ -5,10 +5,9 @@ CMakeCache.txt
 cmake_install.cmake
 
 # IDE files
-.vscode/
 *.pro.user
 *.autosave
-moc_คอย.cpp
+moc_*.cpp
 qrc_*.cpp
 ui_*.h
 

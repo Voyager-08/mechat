@@ -1,6 +1,26 @@
 cmake_minimum_required(VERSION 3.16)
 
+# ===================== 依赖定位（换机器不用改文件） =====================
+# 约定使用环境变量定位第三方依赖，避免把盘符写死在工程里：
+#   QTDIR          Qt 安装目录，例如 C:\Qt\6.12.1\mingw_64
+#   PROTOBUF_ROOT  Protobuf 安装目录（包含 include/google/protobuf 与 lib）
+#   VCPKG_ROOT     vcpkg 根目录（可选，存在时自动启用其工具链）
+if(DEFINED ENV{VCPKG_ROOT} AND EXISTS "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
+    set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+        CACHE FILEPATH "vcpkg toolchain file")
+endif()
+
+if(DEFINED ENV{QTDIR})
+    list(APPEND CMAKE_PREFIX_PATH "$ENV{QTDIR}")
+endif()
+if(DEFINED ENV{PROTOBUF_ROOT})
+    list(APPEND CMAKE_PREFIX_PATH "$ENV{PROTOBUF_ROOT}")
+endif()
+
 project(meChatClient VERSION 0.1 LANGUAGES CXX)
+
+# 生成 compile_commands.json，供 IDE 做代码补全与跳转
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # 设置默认构建类型为Release
 if(NOT CMAKE_BUILD_TYPE)
@@ -14,8 +34,26 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Sql Network)
-find_package(Protobuf REQUIRED)
+find_package(Qt6 QUIET COMPONENTS Core Widgets Sql Network)
+if(NOT Qt6_FOUND)
+    message(FATAL_ERROR
+        "未找到 Qt6（需要 Core / Widgets / Sql / Network）。\n"
+        "请安装 Qt 6，并让 QTDIR 指向其编译器套件目录，例如：\n"
+        "  setx QTDIR \"C:\\Qt\\6.12.1\\mingw_64\"\n"
+        "或配置时传入 -DCMAKE_PREFIX_PATH=<Qt 安装目录>。")
+endif()
+
+find_package(Protobuf QUIET)
+if(NOT Protobuf_FOUND)
+    message(FATAL_ERROR
+        "未找到 Protobuf（需要 protoc 与 libprotobuf）。\n"
+        "安装后把 PROTOBUF_ROOT 指向安装目录，例如：\n"
+        "  setx PROTOBUF_ROOT \"C:\\deps\\protobuf\"\n"
+        "可选安装方式：\n"
+        "  winget install --id Google.Protobuf -e\n"
+        "  vcpkg install protobuf:x64-mingw-dynamic  （再设置 VCPKG_ROOT）\n"
+        "或配置时传入 -DCMAKE_PREFIX_PATH=<protobuf 安装目录>。")
+endif()
 
 # ===================== Protobuf 生成 =====================
 set(PROTO_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/network)
@@ -105,7 +143,7 @@ target_compile_definitions(meChatClient PRIVATE QT_DEPRECATED_WARNINGS)
 
 # 添加MSVC编译选项以支持C++17和解决PDB文件访问错误
 if(MSVC)
-    target_compile_options(meChatClient PRIVATE /Zc:__cplusplus /permissive- /FS)
+    target_compile_options(meChatClient PRIVATE /Zc:__cplusplus /permissive- /FS /utf-8)
 endif()
 
 # 如果使用MinGW编译器且为Release模式
