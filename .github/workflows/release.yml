@@ -1,0 +1,249 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本号（例如 v0.1.0）'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  # ===================== 客户端 · Windows =====================
+  client-windows:
+    name: 客户端 · Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.5.3'
+          arch: win64_msvc2019_64
+          cache: true
+
+      - name: 安装 Protobuf（vcpkg）
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          & $vcpkg install protobuf:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg 安装 protobuf 失败' }
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 配置与编译
+        shell: pwsh
+        run: |
+          cmake -S meChatClient -B meChatClient/build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$env:VCPKG_ROOT\installed\x64-windows" `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
+          cmake --build meChatClient/build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+
+      - name: 部署 Qt 运行库并打包
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem meChatClient\build -Recurse -Filter meChatClient.exe | Select-Object -First 1
+          if (-not $exe) { throw '未找到 meChatClient.exe' }
+          $dist = 'dist\meChatClient-windows-x64'
+          New-Item -ItemType Directory -Force $dist | Out-Null
+          Copy-Item $exe.FullName $dist
+          windeployqt --release --no-translations --sql "$dist\meChatClient.exe"
+          Copy-Item meChatClient\images $dist -Recurse
+          Compress-Archive -Path "$dist\*" -DestinationPath 'meChatClient-windows-x64.zip' -Force
+          Get-ChildItem 'meChatClient-windows-x64.zip' | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meChatClient-windows-x64
+          path: meChatClient-windows-x64.zip
+
+  # ===================== 客户端 · Linux =====================
+  client-linux:
+    name: 客户端 · Linux x64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装依赖（Qt 6 + Protobuf）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev libqt6sql6-sqlite \
+                                  libprotobuf-dev protobuf-compiler
+
+      - name: 配置与编译
+        run: |
+          cmake -S meChatClient -B meChatClient/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build meChatClient/build
+
+      - name: 打包
+        run: |
+          set -e
+          dist=dist/meChatClient-linux-x64
+          mkdir -p "$dist"
+          cp meChatClient/build/bin/meChatClient "$dist/"
+          cp -r meChatClient/images "$dist/"
+          tar -C dist -czf meChatClient-linux-x64.tar.gz meChatClient-linux-x64
+          ls -lh meChatClient-linux-x64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meChatClient-linux-x64
+          path: meChatClient-linux-x64.tar.gz
+
+  # ===================== 服务端 · Linux =====================
+  server-linux:
+    name: 服务端 · Linux x64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装依赖（Qt 5 + Protobuf）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake qtbase5-dev libqt5sql5-sqlite \
+                                  libprotobuf-dev protobuf-compiler
+
+      - name: 配置与编译
+        run: |
+          cmake -S meChatServer -B meChatServer/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build meChatServer/build --parallel
+
+      - name: 打包
+        run: |
+          set -e
+          dist=dist/meChatServer-linux-x64
+          mkdir -p "$dist/bin" "$dist/sql/sqlite" "$dist/images/avatar"
+          cp meChatServer/build/meChatServer "$dist/bin/"
+          cp meChatServer/schema.sql meChatServer/README.md "$dist/"
+          touch "$dist/sql/sqlite/.keep" "$dist/images/avatar/.keep"
+          chmod +x "$dist/bin/meChatServer"
+          tar -C dist -czf meChatServer-linux-x64.tar.gz meChatServer-linux-x64
+          ls -lh meChatServer-linux-x64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meChatServer-linux-x64
+          path: meChatServer-linux-x64.tar.gz
+
+  # ===================== 服务端 · Windows =====================
+  server-windows:
+    name: 服务端 · Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Qt 5
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          arch: win64_msvc2019_64
+          cache: true
+
+      - name: 安装 Protobuf（vcpkg）
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          & $vcpkg install protobuf:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg 安装 protobuf 失败' }
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 配置与编译
+        shell: pwsh
+        run: |
+          cmake -S meChatServer -B meChatServer/build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$env:VCPKG_ROOT\installed\x64-windows" `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
+          cmake --build meChatServer/build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+
+      - name: 部署 Qt 运行库并打包
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem meChatServer\build -Recurse -Filter meChatServer.exe | Select-Object -First 1
+          if (-not $exe) { throw '未找到 meChatServer.exe' }
+          $dist = 'dist\meChatServer-windows-x64'
+          New-Item -ItemType Directory -Force "$dist\bin" | Out-Null
+          Copy-Item $exe.FullName "$dist\bin"
+          windeployqt --release --no-translations --sql "$dist\bin\meChatServer.exe"
+          New-Item -ItemType Directory -Force "$dist\sql\sqlite" | Out-Null
+          New-Item -ItemType Directory -Force "$dist\images\avatar" | Out-Null
+          Copy-Item meChatServer\schema.sql, meChatServer\README.md $dist
+          New-Item -ItemType File -Force "$dist\sql\sqlite\.keep" | Out-Null
+          New-Item -ItemType File -Force "$dist\images\avatar\.keep" | Out-Null
+          Compress-Archive -Path "$dist\*" -DestinationPath 'meChatServer-windows-x64.zip' -Force
+          Get-ChildItem 'meChatServer-windows-x64.zip' | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meChatServer-windows-x64
+          path: meChatServer-windows-x64.zip
+
+  # ===================== 汇总发布 =====================
+  publish:
+    name: 发布 Release
+    needs: [client-windows, client-linux, server-linux, server-windows]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: 列出待发布文件
+        run: ls -lh artifacts
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: ${{ inputs.version || github.ref_name }}
+          files: artifacts/*
+          generate_release_notes: true
+          body: |
+            ## 构建产物
+
+            | 文件 | 说明 |
+            |---|---|
+            | `meChatClient-windows-x64.zip` | Windows 客户端，已内置 Qt 6 运行库与 SQLite 驱动 |
+            | `meChatClient-linux-x64.tar.gz` | Linux 客户端，需系统已安装 Qt 6 运行库 |
+            | `meChatServer-linux-x64.tar.gz` | Linux 服务端 |
+            | `meChatServer-windows-x64.zip` | Windows 服务端，已内置 Qt 5 运行库与 SQLite 驱动 |
+
+            ### 客户端（Windows）
+            解压后直接双击 `meChatClient.exe`。所有数据目录都相对于程序所在目录：
+            `images/avatar/`、`Data/loginInfo/`、`sqlite/mechat.sqlite`。
+            服务端地址通过环境变量指定（默认 `127.0.0.1:6452`）：
+
+            ```powershell
+            $env:MECHAT_SERVER_HOST = "192.168.1.100"
+            $env:MECHAT_SERVER_PORT = "6452"
+            .\meChatClient.exe
+            ```
+
+            ### 客户端（Linux）
+            解压后进入目录执行 `./meChatClient`。需要系统提供 Qt 6（Core/Widgets/Sql/Network）与 SQLite 驱动，
+            例如 `sudo apt install qt6-base-dev libqt6sql6-sqlite`。
+
+            ### 服务端
+            包内结构为 `bin/`（可执行文件）、`sql/sqlite/`（数据库）、`images/avatar/`（头像）、`schema.sql`。
+            数据库路径是相对工作目录的 `../sql/sqlite/mechat.sqlite`，**必须在 `bin/` 目录下启动**：
+
+            ```bash
+            cd bin
+            sqlite3 ../sql/sqlite/mechat.sqlite < ../schema.sql   # 首次运行前建表
+            ./meChatServer                                        # 默认监听 6452
+            ```
+
+            Windows 下同理：`cd bin` 后执行 `meChatServer.exe`。
+
+            > 头像下发路径目前在 `chatserver.cpp` 中硬编码为 `/home/voyager/build/images/avatar/`，部署到其他机器需自行修改后重新构建。
