@@ -22,43 +22,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装 Qt 6
-        uses: jurplel/install-qt-action@v4
+      - name: 安装 MinGW 工具链与预编译依赖（MSYS2）
+        uses: msys2/setup-msys2@v2
         with:
-          version: '6.5.3'
-          arch: win64_msvc2019_64
-          cache: true
-
-      - name: 安装 Protobuf（vcpkg）
-        shell: pwsh
-        run: |
-          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
-          & $vcpkg install protobuf:x64-windows
-          if ($LASTEXITCODE -ne 0) { throw 'vcpkg 安装 protobuf 失败' }
-          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-qt6-base
+            mingw-w64-x86_64-protobuf
+            zip
 
       - name: 配置与编译
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          cmake -S meChatClient -B meChatClient/build -G "Visual Studio 17 2022" -A x64 `
-            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$env:VCPKG_ROOT\installed\x64-windows" `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
-          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
-          cmake --build meChatClient/build --config Release --parallel
-          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+          cmake -S meChatClient -B meChatClient/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build meChatClient/build
 
       - name: 部署 Qt 运行库并打包
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          $exe = Get-ChildItem meChatClient\build -Recurse -Filter meChatClient.exe | Select-Object -First 1
-          if (-not $exe) { throw '未找到 meChatClient.exe' }
-          $dist = 'dist\meChatClient-windows-x64'
-          New-Item -ItemType Directory -Force $dist | Out-Null
-          Copy-Item $exe.FullName $dist
-          windeployqt --release --no-translations --sql "$dist\meChatClient.exe"
-          Copy-Item meChatClient\images $dist -Recurse
-          Compress-Archive -Path "$dist\*" -DestinationPath 'meChatClient-windows-x64.zip' -Force
-          Get-ChildItem 'meChatClient-windows-x64.zip' | Select-Object Name, Length
+          set -e
+          dist=dist/meChatClient-windows-x64
+          mkdir -p "$dist"
+          cp meChatClient/build/bin/meChatClient.exe "$dist/"
+          cp -r meChatClient/images "$dist/"
+          WINDEPLOYQT=$(ls /mingw64/bin/windeployqt*.exe | head -1)
+          "$WINDEPLOYQT" --release --no-translations --sql "$dist/meChatClient.exe"
+          (cd dist && zip -r ../meChatClient-windows-x64.zip meChatClient-windows-x64 > /dev/null)
+          ls -lh meChatClient-windows-x64.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -107,47 +102,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装 Qt 5
-        uses: jurplel/install-qt-action@v4
+      - name: 安装 MinGW 工具链与预编译依赖（MSYS2）
+        uses: msys2/setup-msys2@v2
         with:
-          version: '5.15.2'
-          arch: win64_msvc2019_64
-          cache: true
-
-      - name: 安装 Protobuf（vcpkg）
-        shell: pwsh
-        run: |
-          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
-          & $vcpkg install protobuf:x64-windows
-          if ($LASTEXITCODE -ne 0) { throw 'vcpkg 安装 protobuf 失败' }
-          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-qt5-base
+            mingw-w64-x86_64-protobuf
+            zip
 
       - name: 配置与编译
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          cmake -S meChatServer -B meChatServer/build -G "Visual Studio 17 2022" -A x64 `
-            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$env:VCPKG_ROOT\installed\x64-windows" `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
-          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
-          cmake --build meChatServer/build --config Release --parallel
-          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+          cmake -S meChatServer -B meChatServer/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build meChatServer/build
 
       - name: 部署 Qt 运行库并打包
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          $exe = Get-ChildItem meChatServer\build -Recurse -Filter meChatServer.exe | Select-Object -First 1
-          if (-not $exe) { throw '未找到 meChatServer.exe' }
-          $dist = 'dist\meChatServer-windows-x64'
-          New-Item -ItemType Directory -Force "$dist\bin" | Out-Null
-          Copy-Item $exe.FullName "$dist\bin"
-          windeployqt --release --no-translations --sql "$dist\bin\meChatServer.exe"
-          New-Item -ItemType Directory -Force "$dist\sql\sqlite" | Out-Null
-          New-Item -ItemType Directory -Force "$dist\images\avatar" | Out-Null
-          Copy-Item meChatServer\schema.sql, meChatServer\README.md $dist
-          New-Item -ItemType File -Force "$dist\sql\sqlite\.keep" | Out-Null
-          New-Item -ItemType File -Force "$dist\images\avatar\.keep" | Out-Null
-          Compress-Archive -Path "$dist\*" -DestinationPath 'meChatServer-windows-x64.zip' -Force
-          Get-ChildItem 'meChatServer-windows-x64.zip' | Select-Object Name, Length
+          set -e
+          dist=dist/meChatServer-windows-x64
+          mkdir -p "$dist/bin" "$dist/sql/sqlite" "$dist/images/avatar"
+          cp meChatServer/build/meChatServer.exe "$dist/bin/"
+          cp meChatServer/schema.sql meChatServer/README.md "$dist/"
+          touch "$dist/sql/sqlite/.keep" "$dist/images/avatar/.keep"
+          WINDEPLOYQT=$(ls /mingw64/bin/windeployqt*.exe | head -1)
+          "$WINDEPLOYQT" --release --no-translations --sql "$dist/bin/meChatServer.exe"
+          (cd dist && zip -r ../meChatServer-windows-x64.zip meChatServer-windows-x64 > /dev/null)
+          ls -lh meChatServer-windows-x64.zip
 
       - uses: actions/upload-artifact@v4
         with:
