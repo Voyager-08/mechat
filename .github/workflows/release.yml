@@ -125,14 +125,37 @@ jobs:
       - name: 部署 Qt 运行库并打包
         shell: msys2 {0}
         run: |
-          set -e
+          set -ex
+          EXE=$(find meChatServer/build -maxdepth 2 -name 'meChatServer.exe' | head -1)
+          echo "找到可执行文件: $EXE"
+          ls -l meChatServer/build | head -20
+
           dist=dist/meChatServer-windows-x64
+          rm -rf "$dist"
           mkdir -p "$dist/bin" "$dist/sql/sqlite" "$dist/images/avatar"
-          cp meChatServer/build/meChatServer.exe "$dist/bin/"
+          cp "$EXE" "$dist/bin/"
           cp meChatServer/schema.sql meChatServer/README.md "$dist/"
           touch "$dist/sql/sqlite/.keep" "$dist/images/avatar/.keep"
-          WINDEPLOYQT=$(ls /mingw64/bin/windeployqt*.exe | head -1)
-          "$WINDEPLOYQT" --release --no-translations --sql "$dist/bin/meChatServer.exe"
+
+          # 插件：平台 + SQLite 驱动
+          PLUGINS=/mingw64/share/qt5/plugins
+          [ -d "$PLUGINS" ] || PLUGINS=/mingw64/lib/qt5/plugins
+          echo "插件目录: $PLUGINS"
+          mkdir -p "$dist/bin/platforms" "$dist/bin/sqldrivers"
+          cp "$PLUGINS/platforms/qwindows.dll" "$dist/bin/platforms/"
+          cp "$PLUGINS/sqldrivers/qsqlite.dll" "$dist/bin/sqldrivers/"
+
+          # 运行库：程序与插件的 /mingw64 依赖全部收集到 bin
+          collect() {
+            ldd "$1" | awk '/=>/ {print $3}' | grep '^/mingw64/bin/' | sort -u
+          }
+          { collect "$dist/bin/meChatServer.exe"; \
+            collect "$dist/bin/platforms/qwindows.dll"; \
+            collect "$dist/bin/sqldrivers/qsqlite.dll"; } | while read -r dll; do
+            cp -n "$dll" "$dist/bin/"
+          done
+          ls -l "$dist/bin"
+
           (cd dist && zip -r ../meChatServer-windows-x64.zip meChatServer-windows-x64 > /dev/null)
           ls -lh meChatServer-windows-x64.zip
 
