@@ -244,7 +244,7 @@ Windows Release 包包含程序、Qt 平台与 SQLite 插件、Protobuf 运行�
 
 ### 预装系统依赖模式
 
-Windows 使用 vcpkg Manifest。Linux CI 同时验证默认 Manifest 和 Debian 系系统包模式。选择系统包模式时额外安装 `libprotobuf-dev` 和 `protobuf-compiler`。
+CI 只构建 Windows 客户端、Windows 服务端和 Linux 服务端的 Release 版本。Windows CI 使用 vcpkg Manifest，Linux CI 使用 Debian 系系统包。选择系统包模式时额外安装 `libprotobuf-dev` 和 `protobuf-compiler`。
 
 ```bash
 cmake --preset linux-server-release -B build/linux-server-release-system -DMECHAT_USE_VCPKG=OFF

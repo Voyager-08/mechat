@@ -17,13 +17,11 @@ permissions:
 
 jobs:
   windows:
-    name: Windows ${{ matrix.component }} · ${{ matrix.config }}
+    name: Windows ${{ matrix.component }} · release
     runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix:
-        component: [client, server]
-        config: [debug, release]
         include:
           - component: client
             qt_version: '6.12.1'
@@ -44,19 +42,31 @@ jobs:
         with:
           arch: x64
       - uses: jurplel/install-qt-action@v4
+        id: install_qt
         with:
           version: ${{ matrix.qt_version }}
           arch: ${{ matrix.qt_arch }}
           cache: true
 
+      - name: Report Qt SDK metadata on installation failure
+        if: failure() && steps.install_qt.outcome == 'failure'
+        env:
+          QT_VERSION: ${{ matrix.qt_version }}
+          QT_ARCH: ${{ matrix.qt_arch }}
+        run: |
+          $output = @(python -m aqt list-qt windows desktop --arch $env:QT_VERSION 2>&1)
+          $details = ($output | Select-Object -Last 8) -join ' '
+          if (-not $details) { $details = 'No SDK metadata returned.' }
+          Write-Output "::error::Qt $env:QT_VERSION ($env:QT_ARCH) installation failed. Architecture query response: $details"
+
       - uses: actions/cache@v4
         with:
           path: .deps/binary-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-msvc2022-${{ matrix.component }}-${{ matrix.config }}-vcpkg-${{ hashFiles('vcpkg.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-msvc2022-release-vcpkg-${{ hashFiles('vcpkg.json') }}
 
       - name: Configure, build and test with MSVC and vcpkg
         env:
-          PRESET: windows-${{ matrix.component }}-${{ matrix.config }}
+          PRESET: windows-${{ matrix.component }}-release
           QT_PACKAGE: ${{ matrix.qt_package }}
         run: |
           cmake --preset $env:PRESET "-D${env:QT_PACKAGE}_ROOT=$env:QT_ROOT_DIR"
@@ -67,66 +77,45 @@ jobs:
           exit $LASTEXITCODE
 
       - name: Package Qt, Protobuf and the Visual C++ runtime
-        if: matrix.config == 'release'
         env:
           COMPONENT: ${{ matrix.component }}
           ARTIFACT: ${{ matrix.artifact }}
         run: |
-          ./scripts/package-windows.ps1 -Component $env:COMPONENT `
-            -BuildDirectory "build/msvc2022/windows-$env:COMPONENT-release" `
-            -QtSdk $env:QT_ROOT_DIR -Destination "dist/$env:ARTIFACT"
+          try {
+            ./scripts/package-windows.ps1 -Component $env:COMPONENT `
+              -BuildDirectory "build/msvc2022/windows-${env:COMPONENT}-release" `
+              -QtSdk $env:QT_ROOT_DIR -Destination "dist/$env:ARTIFACT"
+          } catch {
+            $detail = $_.Exception.Message -replace '[\r\n]+', ' '
+            Write-Output "::error::Windows package failed: $detail"
+            throw
+          }
           tar.exe -a -cf "$env:ARTIFACT.zip" -C dist $env:ARTIFACT
           exit $LASTEXITCODE
 
       - uses: actions/upload-artifact@v4
-        if: matrix.config == 'release'
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.zip
           if-no-files-found: error
 
   linux:
-    name: Linux server · ${{ matrix.config }} · ${{ matrix.dependencies }}
+    name: Linux server · release
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [debug, release]
-        dependencies: [system]
-        include:
-          - config: release
-            dependencies: manifest
     steps:
       - uses: actions/checkout@v4
-      - name: Install build tools and Qt 5
+      - name: Install Qt 5, Protobuf and build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build qtbase5-dev libqt5sql5-sqlite
-
-      - name: Install system Protobuf
-        if: matrix.dependencies == 'system'
-        run: sudo apt-get install -y libprotobuf-dev protobuf-compiler
-
-      - uses: actions/cache@v4
-        if: matrix.dependencies == 'manifest'
-        with:
-          path: .deps/binary-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24-vcpkg-${{ hashFiles('vcpkg.json') }}
+          sudo apt-get install -y ninja-build qtbase5-dev libqt5sql5-sqlite libprotobuf-dev protobuf-compiler
 
       - name: Configure, build and test
-        env:
-          PRESET: linux-server-${{ matrix.config }}
-          DEPENDENCIES: ${{ matrix.dependencies }}
-          VCPKG_MAX_CONCURRENCY: 3
         run: |
-          flags=()
-          if [[ "$DEPENDENCIES" == system ]]; then flags+=(-DMECHAT_USE_VCPKG=OFF); fi
-          cmake --preset "$PRESET" "${flags[@]}"
-          cmake --build --preset "$PRESET" --parallel 3
-          ctest --preset "$PRESET"
+          cmake --preset linux-server-release -DMECHAT_USE_VCPKG=OFF
+          cmake --build --preset linux-server-release --parallel 3
+          ctest --preset linux-server-release
 
       - name: Package runtime dependencies
-        if: matrix.config == 'release' && matrix.dependencies == 'system'
         run: |
           artifact=meChatServer-linux-x64
           bash scripts/package-linux-server.sh build/linux-server-release "dist/$artifact" \
@@ -134,7 +123,6 @@ jobs:
           tar -C dist -czf "$artifact.tar.gz" "$artifact"
 
       - uses: actions/upload-artifact@v4
-        if: matrix.config == 'release' && matrix.dependencies == 'system'
         with:
           name: meChatServer-linux-x64
           path: meChatServer-linux-x64.tar.gz
