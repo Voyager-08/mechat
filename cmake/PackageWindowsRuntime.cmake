@@ -13,9 +13,35 @@ file(GET_RUNTIME_DEPENDENCIES
     UNRESOLVED_DEPENDENCIES_VAR unresolved
     CONFLICTING_DEPENDENCIES_PREFIX conflicts
 )
-if(unresolved OR conflicts_FILENAMES)
-    message(FATAL_ERROR "Unresolved dependencies: ${unresolved}. Conflicting dependencies: ${conflicts_FILENAMES}.")
+
+if(unresolved)
+    message(FATAL_ERROR "Unresolved dependencies: ${unresolved}")
 endif()
+
+# The build tree already holds a staged copy of every Qt DLL the target links
+# (see mechat_stage_windows_qt), so a Qt library is normally found in both the
+# build bin directory and the SDK bin directory. Identical copies are expected
+# and safe to package once; only copies that differ in content are an error.
+foreach(name IN LISTS conflicts_FILENAMES)
+    set(candidates ${conflicts_${name}})
+    list(GET candidates 0 reference)
+    file(SHA256 "${reference}" reference_hash)
+    foreach(candidate IN LISTS candidates)
+        file(SHA256 "${candidate}" candidate_hash)
+        if(NOT candidate_hash STREQUAL reference_hash)
+            message(FATAL_ERROR "Conflicting copies of ${name} differ in content: ${candidates}")
+        endif()
+    endforeach()
+    set(chosen "${reference}")
+    foreach(candidate IN LISTS candidates)
+        string(FIND "${candidate}" "${MECHAT_QT_BIN}/" sdk_prefix)
+        if(sdk_prefix EQUAL 0)
+            set(chosen "${candidate}")
+        endif()
+    endforeach()
+    list(APPEND resolved "${chosen}")
+endforeach()
+
 foreach(dll IN LISTS resolved)
     get_filename_component(name "${dll}" NAME)
     string(TOLOWER "${name}" lower)

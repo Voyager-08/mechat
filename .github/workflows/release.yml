@@ -47,6 +47,10 @@ jobs:
           version: ${{ matrix.qt_version }}
           arch: ${{ matrix.qt_arch }}
           cache: true
+          # Qt 6.11+ 把在线仓库拆成按架构分目录（qt6_6121/qt6_6121_msvc2022_64），
+          # PyPI 上的 aqtinstall 3.3.0 仍按旧布局取 Updates.xml，导致 Qt 6.12.1 安装失败。
+          # 这里固定到已合入上游 6.12 兼容修复（PR #1048）的 master 提交。
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
 
       - name: Report Qt SDK metadata on installation failure
         if: failure() && steps.install_qt.outcome == 'failure'
@@ -54,7 +58,8 @@ jobs:
           QT_VERSION: ${{ matrix.qt_version }}
           QT_ARCH: ${{ matrix.qt_arch }}
         run: |
-          $output = @(python -m aqt list-qt windows desktop --arch $env:QT_VERSION 2>&1)
+          python -m aqt version
+          $output = @(python -m aqt list-qt windows desktop --spec $env:QT_VERSION --latest-version 2>&1)
           $details = ($output | Select-Object -Last 8) -join ' '
           if (-not $details) { $details = 'No SDK metadata returned.' }
           Write-Output "::error::Qt $env:QT_VERSION ($env:QT_ARCH) installation failed. Architecture query response: $details"
