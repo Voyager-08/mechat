@@ -33,3 +33,8 @@ ui_*.h
 *.log
 *.tmp
 *.bak
+
+# Project-local dependencies, presets and packaging
+/.deps/
+/CMakeUserPresets.json
+/dist/

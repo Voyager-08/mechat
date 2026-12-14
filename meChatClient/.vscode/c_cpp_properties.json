@@ -1,18 +1,18 @@
 {
     "configurations": [
         {
-            "name": "Win32 (Qt6 + MinGW)",
+            "name": "Windows x64 (Qt 6 + MSVC)",
             "includePath": [
                 "${workspaceFolder}/**",
-                "${env:QTDIR}/include",
-                "${env:QTDIR}/include/QtCore",
-                "${env:QTDIR}/include/QtGui",
-                "${env:QTDIR}/include/QtWidgets",
-                "${env:QTDIR}/include/QtSql",
-                "${env:QTDIR}/include/QtNetwork",
-                "${env:PROTOBUF_ROOT}/include",
-                "${workspaceFolder}/build",
-                "${workspaceFolder}/build/meChatClient_autogen/include"
+                "${env:Qt6_ROOT}/include",
+                "${env:Qt6_ROOT}/include/QtCore",
+                "${env:Qt6_ROOT}/include/QtGui",
+                "${env:Qt6_ROOT}/include/QtWidgets",
+                "${env:Qt6_ROOT}/include/QtSql",
+                "${env:Qt6_ROOT}/include/QtNetwork",
+                "${workspaceFolder}/../build/msvc2022/windows-client-debug/common/protocol",
+                "${workspaceFolder}/../build/msvc2022/windows-client-debug/meChatClient/meChatClient_autogen/include",
+                "${workspaceFolder}/../build/msvc2022/windows-client-debug/vcpkg_installed/x64-windows/include"
             ],
             "defines": [
                 "UNICODE",
@@ -25,14 +25,14 @@
             ],
             "cStandard": "c17",
             "cppStandard": "c++17",
-            "intelliSenseMode": "windows-gcc-x64"
+            "intelliSenseMode": "windows-msvc-x64"
         },
         {
-            "name": "Win32 (由 CMake Tools 提供)",
+            "name": "Windows x64 (由 CMake Tools 提供)",
             "configurationProvider": "ms-vscode.cmake-tools",
             "cStandard": "c17",
             "cppStandard": "c++17",
-            "intelliSenseMode": "windows-gcc-x64"
+            "intelliSenseMode": "windows-msvc-x64"
         }
     ],
     "version": 4

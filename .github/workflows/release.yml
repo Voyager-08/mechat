@@ -1,9 +1,10 @@
-name: release
+name: Build and release
 
 on:
+  pull_request:
   push:
-    tags:
-      - 'v*'
+    branches: ['**']
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
@@ -12,210 +13,161 @@ on:
         default: 'v0.1.0'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  # ===================== 客户端 · Windows =====================
-  client-windows:
-    name: 客户端 · Windows x64
-    runs-on: windows-latest
+  windows:
+    name: Windows ${{ matrix.component }} · ${{ matrix.config }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [client, server]
+        config: [debug, release]
+        include:
+          - component: client
+            qt_version: '6.12.1'
+            qt_arch: win64_msvc2022_64
+            qt_package: Qt6
+            artifact: meChatClient-windows-x64
+          - component: server
+            qt_version: '5.15.2'
+            qt_arch: win64_msvc2019_64
+            qt_package: Qt5
+            artifact: meChatServer-windows-x64
+    env:
+      VCPKG_ROOT: ''
+      VCPKG_MAX_CONCURRENCY: 3
     steps:
       - uses: actions/checkout@v4
-
-      - name: 安装 MinGW 工具链与预编译依赖（MSYS2）
-        uses: msys2/setup-msys2@v2
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          msystem: MINGW64
-          update: false
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-qt6-base
-            mingw-w64-x86_64-protobuf
-            zip
+          arch: x64
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt_version }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
 
-      - name: 配置与编译
-        shell: msys2 {0}
-        run: |
-          cmake -S meChatClient -B meChatClient/build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build meChatClient/build
+      - uses: actions/cache@v4
+        with:
+          path: .deps/binary-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-msvc2022-${{ matrix.component }}-${{ matrix.config }}-vcpkg-${{ hashFiles('vcpkg.json') }}
 
-      - name: 部署 Qt 运行库并打包
-        shell: msys2 {0}
+      - name: Configure, build and test with MSVC and vcpkg
+        env:
+          PRESET: windows-${{ matrix.component }}-${{ matrix.config }}
+          QT_PACKAGE: ${{ matrix.qt_package }}
         run: |
-          set -e
-          dist=dist/meChatClient-windows-x64
-          mkdir -p "$dist"
-          cp meChatClient/build/bin/meChatClient.exe "$dist/"
-          cp -r meChatClient/images "$dist/"
-          WINDEPLOYQT=$(ls /mingw64/bin/windeployqt*.exe | head -1)
-          "$WINDEPLOYQT" --release --no-translations --sql "$dist/meChatClient.exe"
-          (cd dist && zip -r ../meChatClient-windows-x64.zip meChatClient-windows-x64 > /dev/null)
-          ls -lh meChatClient-windows-x64.zip
+          cmake --preset $env:PRESET "-D${env:QT_PACKAGE}_ROOT=$env:QT_ROOT_DIR"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset $env:PRESET --parallel 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --preset $env:PRESET
+          exit $LASTEXITCODE
+
+      - name: Package Qt, Protobuf and the Visual C++ runtime
+        if: matrix.config == 'release'
+        env:
+          COMPONENT: ${{ matrix.component }}
+          ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          ./scripts/package-windows.ps1 -Component $env:COMPONENT `
+            -BuildDirectory "build/msvc2022/windows-$env:COMPONENT-release" `
+            -QtSdk $env:QT_ROOT_DIR -Destination "dist/$env:ARTIFACT"
+          tar.exe -a -cf "$env:ARTIFACT.zip" -C dist $env:ARTIFACT
+          exit $LASTEXITCODE
 
       - uses: actions/upload-artifact@v4
+        if: matrix.config == 'release'
         with:
-          name: meChatClient-windows-x64
-          path: meChatClient-windows-x64.zip
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.zip
+          if-no-files-found: error
 
-  # ===================== 服务端 · Linux =====================
-  server-linux:
-    name: 服务端 · Linux x64
+  linux:
+    name: Linux server · ${{ matrix.config }} · ${{ matrix.dependencies }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [debug, release]
+        dependencies: [system]
+        include:
+          - config: release
+            dependencies: manifest
     steps:
       - uses: actions/checkout@v4
-
-      - name: 安装依赖（Qt 5 + Protobuf）
+      - name: Install build tools and Qt 5
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake qtbase5-dev libqt5sql5-sqlite \
-                                  libprotobuf-dev protobuf-compiler
+          sudo apt-get install -y ninja-build qtbase5-dev libqt5sql5-sqlite
 
-      - name: 配置与编译
-        run: |
-          cmake -S meChatServer -B meChatServer/build -DCMAKE_BUILD_TYPE=Release
-          cmake --build meChatServer/build --parallel
+      - name: Install system Protobuf
+        if: matrix.dependencies == 'system'
+        run: sudo apt-get install -y libprotobuf-dev protobuf-compiler
 
-      - name: 打包
+      - uses: actions/cache@v4
+        if: matrix.dependencies == 'manifest'
+        with:
+          path: .deps/binary-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24-vcpkg-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure, build and test
+        env:
+          PRESET: linux-server-${{ matrix.config }}
+          DEPENDENCIES: ${{ matrix.dependencies }}
+          VCPKG_MAX_CONCURRENCY: 3
         run: |
-          set -e
-          dist=dist/meChatServer-linux-x64
-          mkdir -p "$dist/bin" "$dist/sql/sqlite" "$dist/images/avatar"
-          cp meChatServer/build/meChatServer "$dist/bin/"
-          cp meChatServer/schema.sql meChatServer/README.md "$dist/"
-          touch "$dist/sql/sqlite/.keep" "$dist/images/avatar/.keep"
-          chmod +x "$dist/bin/meChatServer"
-          tar -C dist -czf meChatServer-linux-x64.tar.gz meChatServer-linux-x64
-          ls -lh meChatServer-linux-x64.tar.gz
+          flags=()
+          if [[ "$DEPENDENCIES" == system ]]; then flags+=(-DMECHAT_USE_VCPKG=OFF); fi
+          cmake --preset "$PRESET" "${flags[@]}"
+          cmake --build --preset "$PRESET" --parallel 3
+          ctest --preset "$PRESET"
+
+      - name: Package runtime dependencies
+        if: matrix.config == 'release' && matrix.dependencies == 'system'
+        run: |
+          artifact=meChatServer-linux-x64
+          bash scripts/package-linux-server.sh build/linux-server-release "dist/$artifact" \
+            "/usr/lib/$(gcc -print-multiarch)/qt5/plugins/sqldrivers/libqsqlite.so"
+          tar -C dist -czf "$artifact.tar.gz" "$artifact"
 
       - uses: actions/upload-artifact@v4
+        if: matrix.config == 'release' && matrix.dependencies == 'system'
         with:
           name: meChatServer-linux-x64
           path: meChatServer-linux-x64.tar.gz
+          if-no-files-found: error
 
-  # ===================== 服务端 · Windows =====================
-  server-windows:
-    name: 服务端 · Windows x64
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: 安装 MinGW 工具链与预编译依赖（MSYS2）
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: false
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-qt5-base
-            mingw-w64-x86_64-protobuf
-            zip
-
-      - name: 配置与编译
-        shell: msys2 {0}
-        run: |
-          cmake -S meChatServer -B meChatServer/build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build meChatServer/build
-
-      - name: 部署 Qt 运行库并打包
-        shell: msys2 {0}
-        run: |
-          set -ex
-          EXE=$(find meChatServer/build -maxdepth 2 -name 'meChatServer.exe' | head -1)
-          echo "找到可执行文件: $EXE"
-          ls -l meChatServer/build | head -20
-
-          dist=dist/meChatServer-windows-x64
-          rm -rf "$dist"
-          mkdir -p "$dist/bin" "$dist/sql/sqlite" "$dist/images/avatar"
-          cp "$EXE" "$dist/bin/"
-          cp meChatServer/schema.sql meChatServer/README.md "$dist/"
-          touch "$dist/sql/sqlite/.keep" "$dist/images/avatar/.keep"
-
-          # 插件：平台 + SQLite 驱动
-          PLUGINS=/mingw64/share/qt5/plugins
-          [ -d "$PLUGINS" ] || PLUGINS=/mingw64/lib/qt5/plugins
-          echo "插件目录: $PLUGINS"
-          mkdir -p "$dist/bin/platforms" "$dist/bin/sqldrivers"
-          cp "$PLUGINS/platforms/qwindows.dll" "$dist/bin/platforms/"
-          cp "$PLUGINS/sqldrivers/qsqlite.dll" "$dist/bin/sqldrivers/"
-
-          # 运行库：程序与插件的 /mingw64 依赖全部收集到 bin
-          collect() {
-            ldd "$1" | awk '/=>/ {print $3}' | grep '^/mingw64/bin/' | sort -u
-          }
-          { collect "$dist/bin/meChatServer.exe"; \
-            collect "$dist/bin/platforms/qwindows.dll"; \
-            collect "$dist/bin/sqldrivers/qsqlite.dll"; } | while read -r dll; do
-            cp -n "$dll" "$dist/bin/"
-          done
-          ls -l "$dist/bin"
-
-          (cd dist && zip -r ../meChatServer-windows-x64.zip meChatServer-windows-x64 > /dev/null)
-          ls -lh meChatServer-windows-x64.zip
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: meChatServer-windows-x64
-          path: meChatServer-windows-x64.zip
-
-  # ===================== 汇总发布 =====================
   publish:
-    name: 发布 Release
-    needs: [client-windows, server-linux, server-windows]
-    if: always()
+    name: Publish Release
+    needs: [windows, linux]
+    if: success() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: 列出待发布文件
-        run: ls -lh artifacts
+      - name: Verify required archives
+        run: |
+          test -s artifacts/meChatClient-windows-x64.zip
+          test -s artifacts/meChatServer-windows-x64.zip
+          test -s artifacts/meChatServer-linux-x64.tar.gz
 
-      - name: 创建 GitHub Release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.version || github.ref_name }}
           name: ${{ inputs.version || github.ref_name }}
           files: artifacts/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
-            ## 构建产物
-
-            | 文件 | 说明 |
-            |---|---|
-            | `meChatClient-windows-x64.zip` | Windows 客户端，已内置 Qt 6 运行库与 SQLite 驱动 |
-            | `meChatServer-linux-x64.tar.gz` | Linux 服务端 |
-            | `meChatServer-windows-x64.zip` | Windows 服务端，已内置 Qt 5 运行库与 SQLite 驱动 |
-
-            ### 客户端（Windows）
-            解压后直接双击 `meChatClient.exe`。所有数据目录都相对于程序所在目录：
-            `images/avatar/`、`Data/loginInfo/`、`sqlite/mechat.sqlite`。
-            服务端地址通过环境变量指定（默认 `127.0.0.1:6452`）：
-
-            ```powershell
-            $env:MECHAT_SERVER_HOST = "192.168.1.100"
-            $env:MECHAT_SERVER_PORT = "6452"
-            .\meChatClient.exe
-            ```
-
-            ### 服务端
-            包内结构为 `bin/`（可执行文件）、`sql/sqlite/`（数据库）、`images/avatar/`（头像）、`schema.sql`。
-            数据库路径是相对工作目录的 `../sql/sqlite/mechat.sqlite`，**必须在 `bin/` 目录下启动**：
-
-            ```bash
-            cd bin
-            sqlite3 ../sql/sqlite/mechat.sqlite < ../schema.sql   # 首次运行前建表
-            ./meChatServer                                        # 默认监听 6452
-            ```
-
-            Windows 下同理：`cd bin` 后执行 `meChatServer.exe`。
-
-            > 头像下发路径目前在 `chatserver.cpp` 中硬编码为 `/home/voyager/build/images/avatar/`，部署到其他机器需自行修改后重新构建。
+            - Windows 客户端使用 Qt 6。从解压目录启动 `meChatClient.exe`。
+            - Windows 服务端使用 Qt 5。从包内 `bin/` 启动 `meChatServer.exe`。
+            - Linux 服务端面向 Ubuntu 24.04 x64。从解压目录运行 `bash run.sh`。
+            - 服务端首次启动前用包内 `schema.sql` 初始化 `sql/sqlite/mechat.sqlite`，默认监听 6452。

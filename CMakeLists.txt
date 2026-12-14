@@ -1,0 +1,67 @@
+cmake_minimum_required(VERSION 3.24)
+
+# The default follows the host, while presets select the target explicitly.
+if(CMAKE_HOST_WIN32)
+    set(mechat_client_default ON)
+    set(mechat_server_default OFF)
+else()
+    set(mechat_client_default OFF)
+    set(mechat_server_default ON)
+endif()
+option(MECHAT_BUILD_CLIENT "Build the Qt 6 desktop client" ${mechat_client_default})
+option(MECHAT_BUILD_SERVER "Build the Qt 5 TCP server" ${mechat_server_default})
+option(MECHAT_BUILD_TESTS "Build and register protocol and frame tests" OFF)
+option(MECHAT_USE_VCPKG "Resolve Protobuf with the vcpkg manifest" ON)
+
+if(NOT (MECHAT_BUILD_CLIENT OR MECHAT_BUILD_SERVER OR MECHAT_BUILD_TESTS))
+    message(FATAL_ERROR "Enable at least one of MECHAT_BUILD_CLIENT, MECHAT_BUILD_SERVER or MECHAT_BUILD_TESTS.")
+endif()
+
+if(CMAKE_HOST_WIN32)
+    if(NOT MECHAT_USE_VCPKG)
+        message(FATAL_ERROR "Windows builds require the vcpkg manifest. Select a windows-* preset.")
+    endif()
+    set(mechat_triplet x64-windows)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+        CACHE STRING "MSVC dynamic CRT, matching vcpkg x64-windows")
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    set(mechat_triplet x64-linux)
+endif()
+
+if(MECHAT_USE_VCPKG AND DEFINED mechat_triplet)
+    foreach(option IN ITEMS VCPKG_TARGET_TRIPLET VCPKG_HOST_TRIPLET)
+        set(${option} "${mechat_triplet}" CACHE STRING "meChat vcpkg triplet")
+        if(NOT ${option} STREQUAL mechat_triplet)
+            message(FATAL_ERROR "${option} must be ${mechat_triplet}. Use a fresh build directory with the matching preset.")
+        endif()
+    endforeach()
+endif()
+
+include(cmake/BootstrapVcpkg.cmake)
+mechat_configure_vcpkg()
+project(meChat LANGUAGES CXX)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(cmake/MeChatTargets.cmake)
+mechat_check_compiler()
+if(MECHAT_USE_VCPKG)
+    if(NOT VCPKG_TOOLCHAIN OR NOT VCPKG_MANIFEST_MODE OR NOT VCPKG_MANIFEST_INSTALL)
+        message(FATAL_ERROR
+            "MECHAT_USE_VCPKG=ON requires an active vcpkg manifest toolchain. Use the vcpkg "
+            "toolchain with VCPKG_CHAINLOAD_TOOLCHAIN_FILE, or choose MECHAT_USE_VCPKG=OFF "
+            "in a new build directory for preinstalled dependencies.")
+    endif()
+elseif(VCPKG_TOOLCHAIN)
+    message(FATAL_ERROR "The system dependency mode cannot use the vcpkg toolchain. Reconfigure in a new build directory with the system compiler toolchain.")
+endif()
+
+if(MECHAT_BUILD_TESTS)
+    enable_testing()
+endif()
+add_subdirectory(common/protocol)
+if(MECHAT_BUILD_CLIENT)
+    add_subdirectory(meChatClient)
+endif()
+if(MECHAT_BUILD_SERVER)
+    add_subdirectory(meChatServer)
+endif()

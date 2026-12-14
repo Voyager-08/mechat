@@ -29,9 +29,9 @@
 |---|---|
 | 语言 | C++17 |
 | 框架 | Qt 5（Core、Network、Sql） |
-| 序列化 | Protobuf（proto3），定义见 `src/message.proto` |
+| 序列化 | Protobuf（proto3），定义见 [公共协议](../common/protocol/message.proto) |
 | 存储 | SQLite |
-| 构建 | CMake 3.16+ |
+| 构建 | CMake 3.24+ |
 | 通信 | TCP 长连接，8 字节包头 + Protobuf 包体 |
 
 ## 项目结构
@@ -45,8 +45,7 @@ meChatServer/
 │   ├── database.h      # SQLite 连接封装
 │   ├── database.cpp
 │   ├── protocol.h      # 二进制帧常量、CRC16、打包/解包
-│   ├── protocol.cpp
-│   └── message.proto   # 与客户端同步的协议定义（CMake 编译此文件）
+│   └── protocol.cpp
 ├── CMakeLists.txt
 ├── make.sh             # Linux 一键构建并启动
 └── README.md
@@ -54,64 +53,9 @@ meChatServer/
 
 ## 构建与运行
 
-### 环境要求
+在仓库根目录使用 GCC 的 `linux-server-*` 预设，或 MSVC 2022 x64 的 `windows-server-*` 预设。两端服务端继续用 Qt 5。依赖安装、系统依赖模式和部署命令见[根目录构建指南](../README.md#快速开始)。
 
-- Qt 5.x（Core、Network、Sql）
-- Protobuf（`protoc` + C++ 运行时库）
-- CMake 3.16+、C++17 编译器
-
-Debian / Ubuntu 安装依赖：
-
-```bash
-sudo apt update
-sudo apt install -y build-essential cmake qtbase5-dev libqt5sql5-sqlite \
-                    libprotobuf-dev protobuf-compiler
-```
-
-### Linux（推荐）
-
-```bash
-cd meChatServer
-./make.sh          # 内部会 rm -rf build 后重新配置、编译并启动
-```
-
-手动构建：
-
-```bash
-mkdir -p build && cd build
-cmake .. && make -j"$(nproc)"
-./meChatServer
-```
-
-### Windows
-
-需要自行准备 Qt 5 与 Protobuf 的同架构构建（客户端用的 Qt 6 不能用于本工程）：
-
-```powershell
-cmake -S . -B build -DCMAKE_PREFIX_PATH="C:\Qt\5.15.2\mingw81_64;C:\deps\protobuf"
-cmake --build build --config Release
-.\build\Release\meChatServer.exe
-```
-
-### 运行前必须准备
-
-代码中的路径全部相对于**当前工作目录**，不含任何绝对路径；数据库与头像目录的创建方式见下表：
-
-| 项 | 路径（相对 cwd） | 说明 |
-|---|---|---|
-| 数据库 | `../sql/sqlite/mechat.sqlite` | 按 `build/` 为工作目录计算，文件实际放在 `meChatServer/sql/sqlite/` |
-| 头像 | `./images/avatar/{userId}.png` | 读写同一路径；写入时自动创建目录 |
-
-初始化目录与数据库：
-
-```bash
-cd meChatServer
-mkdir -p sql/sqlite images/avatar
-# 把下方“数据表结构”里的四条 CREATE TABLE 存成 schema.sql 后执行：
-sqlite3 sql/sqlite/mechat.sqlite < schema.sql
-```
-
-服务器**不会自动建表**；数据库文件或表缺失时，注册/登录等操作会失败并打印 `Sqlite 查询失败` 日志。
+在构建目录创建 `sql/sqlite/`，并用本目录随附的 `schema.sql` 初始化 `sql/sqlite/mechat.sqlite`。从构建目录的 `bin/` 启动程序，数据库路径解析为 `../sql/sqlite/mechat.sqlite`。头像目录为程序工作目录的 `images/avatar/`，首次写入时创建。Linux 发布包可使用包根目录的 `bash run.sh` 启动。
 
 ## 配置说明
 
@@ -120,7 +64,7 @@ sqlite3 sql/sqlite/mechat.sqlite < schema.sql
 | 监听端口 | `src/main.cpp` | `6452`（硬编码，改代码后重新编译） |
 | 监听地址 | `src/main.cpp` | `QHostAddress::Any` |
 | 数据库路径 | `src/chatserver.cpp` 构造函数 | `../sql/sqlite/mechat.sqlite` |
-| 头像读取路径 | `src/chatserver.cpp` `sendAvatarToClient` | `/home/voyager/build/images/avatar/{userId}.png` |
+| 头像读取路径 | `src/chatserver.cpp` `sendAvatarToClient` | `./images/avatar/{userId}.png` |
 | 头像写入路径 | `src/chatserver.cpp` `handleAvatarData` | `./images/avatar/{userId}.png` |
 | 单帧最大包体 | `src/protocol.h` `MAX_PAYLOAD_SIZE` | 10 MB |
 
@@ -197,7 +141,7 @@ message Packet {
 }
 ```
 
-完整定义见 `src/message.proto`，字段编号一旦发布只增不改；**修改后必须同步客户端的 `../meChatClient/src/network/message.proto`**。
+客户端与服务端由[公共协议](../common/protocol/message.proto)生成 C++ 代码，已发布的字段编号只增不改。
 
 ### 消息类型与行为
 
@@ -216,7 +160,7 @@ message Packet {
 | 19 / 20 | `AVATAR_REQUEST` / `AVATAR_DATA` | 双向 | 请求时按 `./images/avatar/` 相对路径读文件回 `AVATAR_DATA`（`bytes` 字段，非 Base64）；上传时写入同一目录 |
 | 21 | `OFFLINE_MESSAGE` | S→C | 拉取好友列表后逐条下发，每条包含一个 `ChatMessage`，发送后立即从表里删除 |
 
-未实现：退出登录（协议中也没有对应消息类型），客户端断开连接即视为离线；文件传输、朋友圈等均为客户端界面占位。
+服务端暂未处理协议中的退出登录请求。客户端断开连接即视为离线。文件传输、朋友圈等为客户端界面占位。
 
 ### 头像格式
 

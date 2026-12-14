@@ -1,0 +1,12 @@
+{
+  "version": 5,
+  "configurePresets": [
+    {
+      "name": "local-client-debug",
+      "inherits": "windows-client-debug",
+      "cacheVariables": {
+        "Qt6_ROOT": "C:/Qt/6.12.1/msvc2022_64"
+      }
+    }
+  ]
+}

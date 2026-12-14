@@ -74,11 +74,18 @@
 
 ```
 mechat/
-├── meChatClient/                 # Windows 客户端（Qt 6）
+├── CMakeLists.txt                 # 按模块配置客户端、服务端和测试
+├── CMakePresets.json              # Windows / Linux 的 Debug、Release 和 CTest
+├── vcpkg.json                     # Protobuf 依赖和固定的 vcpkg 基线
+├── cmake/                         # vcpkg 初始化和目标级编译配置
+├── common/protocol/               # 唯一的 message.proto 和 meChat::Protocol
+├── scripts/                       # 环境检查和发布打包
+├── tests/                         # 协议字节、TCP 帧和 CRC 验证
+├── meChatClient/                  # Qt 6 客户端
 │   ├── src/
 │   │   ├── core/                 # 登录、主窗口、聊天、消息气泡
 │   │   ├── event/                # EventBus 信号中介
-│   │   ├── network/              # TCP 通信、Packet 编解码、message.proto
+│   │   ├── network/              # TCP 通信、Packet 编解码
 │   │   ├── sql/                  # 本地 SQLite 持久化
 │   │   ├── modelView/            # Model + Delegate
 │   │   └── custom/               # 自定义控件与数据结构
@@ -86,16 +93,15 @@ mechat/
 │   ├── Data/loginInfo/           # 登录历史
 │   ├── sqlite/                   # 本地数据库文件
 │   ├── .vscode/                  # 本工程的编辑器配置（任务 / 调试 / IntelliSense）
-│   ├── scripts/build.ps1         # 环境探测、构建、部署、运行脚本
+│   ├── scripts/build.ps1         # 环境检查、构建与运行
 │   ├── AGENTS.md                 # 面向 AI 编码代理的工程约定
 │   └── CMakeLists.txt
-├── meChatServer/                 # Linux 服务端（Qt 5）
+├── meChatServer/                 # Linux / Windows 服务端（Qt 5）
 │   ├── src/
 │   │   ├── main.cpp              # 入口，监听 6452
 │   │   ├── chatserver.*          # 连接管理、消息分发
 │   │   ├── database.*            # SQLite 连接
-│   │   ├── protocol.*            # 二进制帧打包 / 解包、CRC16
-│   │   └── message.proto         # 构建实际使用的 Protobuf 定义
+│   │   └── protocol.*            # 二进制帧打包 / 解包、CRC16
 │   ├── CMakeLists.txt
 │   └── make.sh                   # Linux 一键构建并启动
 ├── .gitignore
@@ -108,7 +114,7 @@ mechat/
 |---|---|---|
 | 语言标准 | C++17 | C++17 |
 | 框架 | Qt 6（Core / Widgets / Sql / Network） | Qt 5（Core / Network / Sql） |
-| 构建 | CMake 3.16+ | CMake 3.16+ |
+| 构建 | CMake 3.24+ | CMake 3.24+ |
 | 序列化 | Protobuf（proto3） | Protobuf（proto3） |
 | 存储 | SQLite（本地缓存） | SQLite（服务端数据） |
 | 网络 | QTcpSocket | QTcpServer / QTcpSocket |
@@ -149,10 +155,7 @@ mechat/
 
 完整字段定义位于：
 
-- 客户端：`meChatClient/src/network/message.proto`
-- 服务端：`meChatServer/src/message.proto`（CMake 实际编译此文件）
-
-> 修改协议时两处必须同步并重新构建。
+双方共用 [common/protocol/message.proto](common/protocol/message.proto)。构建时由所选依赖包中的宿主机 `protoc` 生成 C++ 源码，并通过 `meChat::Protocol` 链接。保留客户端的 `LOGOUT_REQUEST = 22` 和 `logout_request = 23`，服务端仍按原有行为处理断连。
 
 ### 典型登录流程
 
@@ -164,118 +167,92 @@ mechat/
 
 ## 快速开始
 
-### 服务端（Linux）
+所有预设从仓库根目录运行。准备 Git、CMake 3.24+、Ninja、支持 C++17 的编译器，以及待构建模块对应的 Qt SDK 和 SQLite 驱动。初始化脚本检查工具并使用当前进程的环境变量。Qt SDK 通过现有安装和系统包管理器准备。
 
-依赖（Debian / Ubuntu 示例）：
+| 目标 | 编译器和 Qt | Configure / Build / Test 预设 |
+|---|---|---|
+| Windows 客户端 | MSVC 2022 x64 + Qt 6.12.1 MSVC x64 | `windows-client-debug`、`windows-client-release` |
+| Windows 服务端 | MSVC 2022 x64 + Qt 5 MSVC x64 | `windows-server-debug`、`windows-server-release` |
+| Linux 服务端 | GCC + Qt 5 Core / Network / Sql | `linux-server-debug`、`linux-server-release` |
 
-```bash
-sudo apt update
-sudo apt install -y build-essential cmake qtbase5-dev libqt5sql5-sqlite \
-                    libprotobuf-dev protobuf-compiler
-```
+Windows 预设输出到 `build/msvc2022/<preset>/bin/`，Linux 预设输出到 `build/<preset>/bin/`。两侧均启用 CTest。打开 `CMakePresets.json` 可查看预设选项。手工配置可使用 `MECHAT_BUILD_CLIENT`、`MECHAT_BUILD_SERVER`、`MECHAT_BUILD_TESTS` 和 `MECHAT_USE_VCPKG`。只启用 Tests 可以独立构建纯 Protobuf 测试，无需 Qt。
 
-初始化数据库与头像目录。服务端按工作目录使用相对路径 `../sql/sqlite/mechat.sqlite`，因此数据库应放在 `meChatServer/sql/sqlite/`：
+### Windows 客户端与 CLion
 
-```bash
-cd meChatServer
-mkdir -p sql/sqlite images/avatar
-sqlite3 sql/sqlite/mechat.sqlite <<'SQL'
-CREATE TABLE IF NOT EXISTS users (
-    user_Id TEXT PRIMARY KEY,
-    user_Nick TEXT,
-    password TEXT,
-    email TEXT,
-    created_at TEXT,
-    motto TEXT,
-    avatar_path TEXT,
-    sex TEXT
-);
+1. 用 Visual Studio Installer 安装 Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」工作负载，包含 v143 x64 工具集和 Windows 10 或 11 SDK。用 Qt 安装器选择 **Qt 6.12.1 MSVC 2022 64-bit**。安装 CMake、Ninja 和 Git。
+2. 将 Qt SDK 根目录写入 `Qt6_ROOT`，或在本机使用 [CMakeUserPresets.json.example](CMakeUserPresets.json.example)。可运行 `powershell -File scripts/bootstrap.ps1 -QtSdk <SDK目录>` 检查工具链、Windows SDK 和 Qt 版本。脚本在当前进程内激活 MSVC。
+3. 用 CLion 打开仓库根目录。首次使用时在工具链设置中选中 Visual Studio 2022 x64 并设为默认工具链。首个 Windows 预设是 `windows-client-debug`，只启用客户端。启用该 CMake profile 后选择 `meChatClient` 作为运行和调试目标，工作目录使用 `build/msvc2022/windows-client-debug/bin/`。若需指定 Qt DLL 搜索路径，将 `Qt6_ROOT/bin` 加到运行环境的 `PATH`。
+4. Debug 使用控制台子系统和动态 Debug CRT（`/MDd`）。Release 使用 Windows GUI 子系统和动态 Release CRT（`/MD`）。旧构建目录无需删除，新预设使用独立的 `build/msvc2022/` 路径。
 
-CREATE TABLE IF NOT EXISTS friendships (
-    user_Id TEXT,
-    friend_Id TEXT,
-    friend_note TEXT,
-    PRIMARY KEY (user_Id, friend_Id)
-);
+Windows 服务端使用单独的 `windows-server-*` 预设和 `Qt5_ROOT`。CI 使用 Qt 5.15.2 的 MSVC x64 动态 SDK。该 SDK 由 v142 编译，微软支持 v142 与较新的 v143 链接器和运行库的二进制兼容。两个应用的工程和 vcpkg 目标依赖均由 v143 构建。
 
-CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sender_id TEXT,
-    receiver_id TEXT,
-    comment TEXT,
-    message_type TEXT,
-    datetime TEXT
-);
-
-CREATE TABLE IF NOT EXISTS offline_messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    message_uuid TEXT,
-    sender_id TEXT,
-    receiver_id TEXT,
-    content TEXT,
-    message_type TEXT,
-    datetime TEXT
-);
-SQL
-```
-
-一键构建并启动（会清空 `build/`）：
-
-```bash
-chmod +x make.sh
-./make.sh
-```
-
-手动构建：
-
-```bash
-mkdir -p build && cd build
-cmake ..
-make -j"$(nproc)"
-./meChatServer
-```
-
-默认监听 **6452** 端口。若启用了防火墙需放行：
-
-```bash
-sudo ufw allow 6452/tcp
-```
-
-### 客户端（Windows）
-
-依赖：Qt 6（开发环境为 6.5.3，需 Core、Widgets、Sql、Network 模块）、Protobuf（含 `protoc` 与 C++ runtime）、CMake、MinGW 或 MSVC。
+PowerShell 可直接配置、构建和测试。从 Visual Studio 2022 的 x64 Native Tools 终端启动 PowerShell，并设置 `Qt6_ROOT`。也可使用上面的本机预设指定 Qt SDK。
 
 ```powershell
-cmake -S meChatClient -B meChatClient/build `
-      -DCMAKE_PREFIX_PATH="C:\Qt\6.5.3\mingw_64;C:\deps\protobuf"
-cmake --build meChatClient/build --config Release
+cmake --preset windows-client-debug
+cmake --build --preset windows-client-debug
+ctest --preset windows-client-debug
+cmake --preset windows-client-release
+cmake --build --preset windows-client-release
+ctest --preset windows-client-release
 ```
 
-发布时补齐 Qt 运行库（含 SQLite 驱动）：
+也可执行 `powershell -File scripts/bootstrap.ps1 -Component Client -Config Debug -Build -Run`。脚本支持 `-QtSdk` 和 `-VcpkgRoot`。Trae / VS Code 可继续打开 `meChatClient/`，使用现有的构建和启动任务。VS Code 调试任务使用 C/C++ 扩展的 Windows 调试器。
 
-```powershell
-windeployqt --release --sql .\meChatClient\build\bin\meChatClient.exe
+客户端默认连接 `127.0.0.1:6452`。通过环境变量 `MECHAT_SERVER_HOST` 和 `MECHAT_SERVER_PORT` 指定其他服务端。SQLite、登录历史和头像相对客户端工作目录保存。
+
+### Linux 服务端
+
+以 Debian / Ubuntu 为例，先准备编译器、Qt 5 和 SQLite 工具：
+
+```bash
+sudo apt-get install git build-essential cmake ninja-build qtbase5-dev libqt5sql5-sqlite sqlite3
+bash scripts/bootstrap.sh
+cmake --preset linux-server-release
+cmake --build --preset linux-server-release
+ctest --preset linux-server-release
 ```
 
-通过环境变量指定服务端地址，并在包含 `images/avatar`、`Data/loginInfo`、`sqlite` 的目录下启动（客户端所有数据路径均相对于当前工作目录）：
+首次运行前准备数据库，在 `bin/` 内启动服务端。初始化脚本使用 `CREATE TABLE IF NOT EXISTS`，可重复执行。
 
-```powershell
-$env:MECHAT_SERVER_HOST = "192.168.1.100"
-$env:MECHAT_SERVER_PORT = "6452"
-.\meChatClient\build\bin\meChatClient.exe
+```bash
+build_dir=build/linux-server-release
+mkdir -p "$build_dir/sql/sqlite"
+sqlite3 "$build_dir/sql/sqlite/mechat.sqlite" < meChatServer/schema.sql
+(cd "$build_dir/bin" && ./meChatServer)
 ```
 
-未设置时默认连接 `127.0.0.1:6452`。
+默认监听 TCP 6452。头像存放在服务端工作目录的 `images/avatar/`。迁移已有实例时保留原数据库和头像目录，按上述相对路径放置。Windows 服务端同样从对应预设的 `bin/` 启动，数据库位于同级的 `sql/sqlite/` 下。
 
-### 在 Trae / VS Code 中开发
+Linux 发布包面向 Ubuntu 24.04 x64，包含 Qt 5、SQLite 插件和从构建环境收集的应用运行库。glibc 和动态链接器由目标系统提供。解包后在包根目录执行：
 
-构建相关配置都放在 `meChatClient/` 内部（`.vscode/` 与 `scripts/build.ps1`），仓库根目录只保留两个工程和说明：
+```bash
+sqlite3 sql/sqlite/mechat.sqlite < schema.sql
+bash run.sh
+```
 
-1. 用 Trae 打开 **`meChatClient` 目录**，按提示安装推荐扩展（C/C++、CMake Tools）。
-2. 运行任务 `环境: 写入用户环境变量`：脚本会自动探测 Qt / CMake / Ninja / MinGW / Protobuf，并把 `QTDIR`、`PROTOBUF_ROOT`、`MECHAT_GDB` 及工具目录写入当前用户环境变量，之后重启 Trae 生效。
-3. `Ctrl+Shift+B` 运行 `构建: 客户端 (Release)`（含 windeployqt 部署 Qt 运行库）；任务 `运行: 客户端` 直接启动；F5 使用 `调试客户端 (Debug + gdb)` 断点调试。
+Windows Release 包包含程序、Qt 平台与 SQLite 插件、Protobuf 运行库及 MSVC v143 x64 可再发行运行库。打包时解析可执行文件和插件的 DLL 依赖，缺失依赖会使打包失败。客户端资源已编入可执行文件。
 
-`powershell -ExecutionPolicy Bypass -File meChatClient/scripts/build.ps1 -ListEnv` 可随时查看依赖探测结果，缺少依赖时会打印对应安装命令。
+### vcpkg 和缓存
+
+默认 Manifest 构建使用 [vcpkg 2024.05.24](https://github.com/microsoft/vcpkg/tree/01f602195983451bc83e72f4214af2cbc495aa94) 的基线，解析到 Protobuf 3.21.12#3。这个版本可用 C++17 构建，且可以使用同一套包提供的代码生成器和运行库。测试只使用 CTest 和现有依赖。Qt 由各自 SDK 提供，客户端与服务端的 Qt 主版本独立。
+
+- 优先使用显式 `CMAKE_TOOLCHAIN_FILE`，其次是 CMake 参数或环境变量中的 `VCPKG_ROOT`，最后是 `.deps/vcpkg`。首次需要时自动下载固定提交并完成 bootstrap。设置 `-DMECHAT_VCPKG_AUTO_BOOTSTRAP=OFF` 可禁止自动初始化。
+- Windows 宿主和目标均使用 `x64-windows`，Linux GCC 均使用 `x64-linux`。Windows 的 Protobuf 头文件、库和宿主 `protoc` 均由 vcpkg Manifest 提供。禁止向 MSVC 构建引入其他 ABI 的二进制包。
+- 已安装依赖保留在各构建目录的 `vcpkg_installed/`。兼容的二进制包单独缓存于 `.deps/binary-cache/`，构建目录重建后可以恢复。缓存按 vcpkg ABI 匹配。
+- 可在启动 CMake 前设置 `VCPKG_BINARY_SOURCES` 自定义缓存来源。例如共享目录值可用 `clear;files,<共享目录>,readwrite`。该变量存在时完整采用用户配置。无匹配二进制包时从源码构建。离线可复用现有安装，也可通过本地缓存恢复兼容依赖。
+
+### 预装系统依赖模式
+
+Windows 使用 vcpkg Manifest。Linux CI 同时验证默认 Manifest 和 Debian 系系统包模式。选择系统包模式时额外安装 `libprotobuf-dev` 和 `protobuf-compiler`。
+
+```bash
+cmake --preset linux-server-release -B build/linux-server-release-system -DMECHAT_USE_VCPKG=OFF
+cmake --build build/linux-server-release-system
+ctest --test-dir build/linux-server-release-system --output-on-failure --no-tests=error
+```
+
+系统模式优先使用 Protobuf 自带的 CMake Config。旧发行版可用 CMake 的 FindProtobuf，并检查头文件、库和 `protoc` 的来源及版本。必要时用 `Protobuf_ROOT` 或 `PROTOBUF_ROOT` 指定完整 SDK。切换依赖模式、编译器或 triplet 时使用新的构建目录。Linux 上已有系统依赖时，旧的模块目录 CMake 入口仍可独立构建。
 
 ## 配置项
 

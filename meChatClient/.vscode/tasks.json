@@ -3,46 +3,46 @@
     "tasks": [
         {
             "label": "环境: 检测工具链",
-            "detail": "打印 Qt / CMake / Ninja / MinGW / Protobuf 的检测结果",
+            "detail": "打印 Qt / CMake / Ninja / MSVC 2022 x64 / vcpkg 的检测结果",
             "type": "shell",
             "command": "powershell",
             "args": [
                 "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", "${workspaceFolder}/scripts/build.ps1",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/build.ps1",
                 "-ListEnv"
             ],
-            "options": { "cwd": "${workspaceFolder}" },
-            "problemMatcher": []
-        },
-        {
-            "label": "环境: 写入用户环境变量",
-            "detail": "把 QTDIR / PROTOBUF_ROOT / MECHAT_GDB 及工具目录写入当前用户环境变量",
-            "type": "shell",
-            "command": "powershell",
-            "args": [
-                "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", "${workspaceFolder}/scripts/build.ps1",
-                "-Setup"
-            ],
-            "options": { "cwd": "${workspaceFolder}" },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
             "problemMatcher": []
         },
         {
             "label": "构建: 客户端 (Release)",
-            "detail": "配置 + 编译 + windeployqt 部署 Qt 运行库",
+            "detail": "用根目录预设配置并编译客户端",
             "type": "shell",
             "command": "powershell",
             "args": [
                 "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", "${workspaceFolder}/scripts/build.ps1",
-                "-Config", "Release"
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/build.ps1",
+                "-Config",
+                "Release"
             ],
-            "options": { "cwd": "${workspaceFolder}" },
-            "group": { "kind": "build", "isDefault": true },
-            "problemMatcher": ["$gcc"]
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": [
+                "$gcc"
+            ]
         },
         {
             "label": "构建: 客户端 (Debug)",
@@ -51,29 +51,43 @@
             "command": "powershell",
             "args": [
                 "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", "${workspaceFolder}/scripts/build.ps1",
-                "-Config", "Debug"
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/build.ps1",
+                "-Config",
+                "Debug"
             ],
-            "options": { "cwd": "${workspaceFolder}" },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
             "group": "build",
-            "problemMatcher": ["$gcc"]
+            "problemMatcher": [
+                "$gcc"
+            ]
         },
         {
             "label": "构建: 客户端 (清理后重建)",
-            "detail": "删除 build 目录后重新配置并编译",
+            "detail": "清理构建目标后重新编译，保留依赖缓存",
             "type": "shell",
             "command": "powershell",
             "args": [
                 "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", "${workspaceFolder}/scripts/build.ps1",
-                "-Config", "Release",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/build.ps1",
+                "-Config",
+                "Release",
                 "-Clean"
             ],
-            "options": { "cwd": "${workspaceFolder}" },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
             "group": "build",
-            "problemMatcher": ["$gcc"]
+            "problemMatcher": [
+                "$gcc"
+            ]
         },
         {
             "label": "运行: 客户端",
@@ -82,12 +96,17 @@
             "command": "powershell",
             "args": [
                 "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", "${workspaceFolder}/scripts/build.ps1",
-                "-Config", "Release",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/build.ps1",
+                "-Config",
+                "Release",
                 "-Run"
             ],
-            "options": { "cwd": "${workspaceFolder}" },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
             "group": "test",
             "problemMatcher": []
         }

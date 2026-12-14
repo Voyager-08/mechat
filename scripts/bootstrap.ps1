@@ -1,0 +1,96 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Client', 'Server')][string]$Component = 'Client',
+    [ValidateSet('Debug', 'Release')][string]$Config = 'Debug',
+    [string]$QtSdk,
+    [string]$VcpkgRoot,
+    [string]$WorkingDirectory,
+    [switch]$Configure,
+    [switch]$Build,
+    [switch]$Run,
+    [switch]$NoAutoBootstrap,
+    [switch]$CleanFirst
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$componentName = $Component.ToLowerInvariant()
+$preset = "windows-$componentName-$($Config.ToLowerInvariant())"
+$qtPackage = if ($Component -eq 'Client') { 'Qt6' } else { 'Qt5' }
+$qtVariable = "${qtPackage}_ROOT"
+
+if ($env:OS -ne 'Windows_NT') { throw 'Use scripts/bootstrap.sh on Linux.' }
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere)) {
+    throw 'Install Visual Studio 2022 or Build Tools with the Desktop development with C++ workload.'
+}
+$vsPath = & $vswhere -latest -products '*' -version '[17.0,18.0)' `
+    -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+    Select-Object -First 1
+if (-not $vsPath) {
+    throw 'Visual Studio 2022 x64 C++ tools were not found. Install the v143 toolset and a Windows SDK.'
+}
+Import-Module (Join-Path $vsPath 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+if (-not $env:WindowsSdkDir -or -not $env:WindowsSDKVersion -or
+    -not (Test-Path (Join-Path $env:WindowsSdkDir "Include/$($env:WindowsSDKVersion)/um/Windows.h"))) {
+    throw 'Install a Windows 10 or Windows 11 SDK using Visual Studio Installer.'
+}
+$env:VCPKG_VISUAL_STUDIO_PATH = $vsPath
+if ($VcpkgRoot) { $env:VCPKG_ROOT = (Resolve-Path -LiteralPath $VcpkgRoot).Path }
+if (-not $QtSdk) { $QtSdk = [Environment]::GetEnvironmentVariable($qtVariable) }
+if (-not $QtSdk) {
+    throw "Set $qtVariable or pass -QtSdk to the MSVC x64 kit. The client requires Qt 6.12.1; the server requires Qt 5."
+}
+$QtSdk = (Resolve-Path -LiteralPath $QtSdk).Path
+$qtBin = Join-Path $QtSdk 'bin'
+$qtMajor = if ($Component -eq 'Client') { 6 } else { 5 }
+foreach ($required in @("lib/cmake/$qtPackage/${qtPackage}Config.cmake",
+                         "lib/Qt${qtMajor}Core.lib", "lib/Qt${qtMajor}Cored.lib",
+                         'plugins/sqldrivers/qsqlite.dll', 'plugins/sqldrivers/qsqlited.dll')) {
+    if (-not (Test-Path (Join-Path $QtSdk $required))) { throw "Incomplete MSVC Qt SDK at $QtSdk. Missing $required." }
+}
+if ($Component -eq 'Client') {
+    $qtVersion = & (Join-Path $qtBin 'qmake.exe') -query QT_VERSION
+    if ($LASTEXITCODE -ne 0 -or $qtVersion -ne '6.12.1') { throw "Qt 6.12.1 is required. Found $qtVersion." }
+}
+$env:PATH = "$qtBin;$env:PATH"
+foreach ($name in @('git', 'cmake', 'ninja', 'cl.exe', 'dumpbin.exe')) {
+    $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $command) { throw "Could not locate $name in the current developer environment." }
+    Write-Host "$name = $($command.Source)"
+}
+$vcpkgPath = if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { Join-Path $repo '.deps/vcpkg' }
+Write-Host "Windows SDK = $($env:WindowsSDKVersion), $qtPackage = $QtSdk, vcpkg = $vcpkgPath"
+
+$buildDir = Join-Path $repo "build/msvc2022/$preset"
+$cmakeOptions = @("-D$qtVariable=$QtSdk")
+if ($NoAutoBootstrap) { $cmakeOptions += '-DMECHAT_VCPKG_AUTO_BOOTSTRAP=OFF' }
+
+Push-Location $repo
+try {
+    if ($Configure -or $Build -or $Run) {
+        & cmake --preset $preset -B $buildDir @cmakeOptions
+        if ($LASTEXITCODE -ne 0) { throw "CMake configure exited with $LASTEXITCODE" }
+    }
+    if ($Build -or $Run) {
+        $buildOptions = @()
+        if ($CleanFirst) { $buildOptions += '--clean-first' }
+        & cmake --build $buildDir @buildOptions
+        if ($LASTEXITCODE -ne 0) { throw "CMake build exited with $LASTEXITCODE" }
+    }
+    if ($Run) {
+        $bin = Join-Path $buildDir 'bin'
+        $exe = if ($Component -eq 'Client') { 'meChatClient.exe' } else { 'meChatServer.exe' }
+        if (-not $WorkingDirectory) { $WorkingDirectory = $bin }
+        if ($Component -eq 'Server' -and -not (Test-Path (Join-Path $WorkingDirectory '../sql/sqlite/mechat.sqlite'))) {
+            throw 'Initialize the server SQLite database with meChatServer/schema.sql. See README.md.'
+        }
+        Push-Location $WorkingDirectory
+        try {
+            & (Join-Path $bin $exe)
+            if ($LASTEXITCODE -ne 0) { throw "$exe exited with $LASTEXITCODE" }
+        } finally { Pop-Location }
+    }
+} finally { Pop-Location }
