@@ -4,14 +4,22 @@
 #include <QSqlError>
 #include <QDateTime>
 #include <QFile>
+#include <QDir>
 #include <QDebug>
 #include <QUuid>
 #include <QtEndian>
 
+namespace {
+// 服务器所有数据路径都相对于进程工作目录（在 meChatServer 目录下启动即可），
+// 不写死任何绝对路径，换机器部署时不需要改代码。
+const QString kDatabasePath = QStringLiteral("../sql/sqlite/mechat.sqlite");
+const QString kAvatarDir    = QStringLiteral("./images/avatar/");
+}
+
 ChatServer::ChatServer(QObject *parent)
     : QTcpServer(parent)
 {
-    m_database.connect("../sql/sqlite/mechat.sqlite");
+    m_database.connect(kDatabasePath);
 }
 
 void ChatServer::incomingConnection(qintptr socketDescriptor)
@@ -587,7 +595,7 @@ void ChatServer::handleAvatarRequest(const mechat::Packet &packet, QTcpSocket *s
 
 void ChatServer::sendAvatarToClient(const QString &userId, QTcpSocket *socket)
 {
-    QString avatarPath = "/home/voyager/build/images/avatar/" + userId + ".png";
+    QString avatarPath = kAvatarDir + userId + ".png";
     QFile file(avatarPath);
 
     if (!file.exists()) {
@@ -626,8 +634,9 @@ void ChatServer::handleAvatarData(const mechat::Packet &packet, QTcpSocket *sock
         return;
     }
 
-    // 保存头像到文件
-    QString avatarPath = "./images/avatar/" + userId + ".png";
+    // 保存头像到文件（目录不存在时自动创建）
+    QDir().mkpath(kAvatarDir);
+    QString avatarPath = kAvatarDir + userId + ".png";
     QFile file(avatarPath);
 
     if (!file.open(QIODevice::WriteOnly)) {

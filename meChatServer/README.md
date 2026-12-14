@@ -95,13 +95,12 @@ cmake --build build --config Release
 
 ### 运行前必须准备
 
-代码中的路径全部相对于**当前工作目录**，且不会自动创建目录：
+代码中的路径全部相对于**当前工作目录**，不含任何绝对路径；数据库与头像目录的创建方式见下表：
 
 | 项 | 路径（相对 cwd） | 说明 |
 |---|---|---|
 | 数据库 | `../sql/sqlite/mechat.sqlite` | 按 `build/` 为工作目录计算，文件实际放在 `meChatServer/sql/sqlite/` |
-| 头像写入 | `./images/avatar/{userId}.png` | 目录必须提前存在，否则保存失败 |
-| 头像读取 | `/home/voyager/build/images/avatar/{userId}.png` | **硬编码绝对路径**，换机器必须改 `chatserver.cpp` 中 `sendAvatarToClient` |
+| 头像 | `./images/avatar/{userId}.png` | 读写同一路径；写入时自动创建目录 |
 
 初始化目录与数据库：
 
@@ -214,7 +213,7 @@ message Packet {
 | 14 / 15 | `ADD_FRIEND` / `ADD_FRIEND_RESULT` | 双向 | 目标不存在回 `添加失败`；插入 `friendships`（备注=对方昵称）；成功后推送对方头像 |
 | 16 / 17 | `DELETE_FRIEND` / `DELETE_FRIEND_RESULT` | 双向 | 只删发起方这条单向关系；SQL 执行成功即 `result=true`（即使没删到行） |
 | 18 | `USER_STATUS` | C→S / S→C | userId 取自 socket 映射；转发给其他在线用户。未登录即发送会被直接断连 |
-| 19 / 20 | `AVATAR_REQUEST` / `AVATAR_DATA` | 双向 | 请求时按硬编码路径读文件回 `AVATAR_DATA`（`bytes` 字段，非 Base64）；上传时写入 `./images/avatar/` |
+| 19 / 20 | `AVATAR_REQUEST` / `AVATAR_DATA` | 双向 | 请求时按 `./images/avatar/` 相对路径读文件回 `AVATAR_DATA`（`bytes` 字段，非 Base64）；上传时写入同一目录 |
 | 21 | `OFFLINE_MESSAGE` | S→C | 拉取好友列表后逐条下发，每条包含一个 `ChatMessage`，发送后立即从表里删除 |
 
 未实现：退出登录（协议中也没有对应消息类型），客户端断开连接即视为离线；文件传输、朋友圈等均为客户端界面占位。
@@ -228,8 +227,7 @@ message Packet {
 - **密码明文**：直接与数据库明文比对，生产环境需改加盐哈希。
 - **性别字段类型不匹配**：库中 `sex` 为 TEXT，`handleUserInfoRequest` 却按 `toInt()` 读取，非数字值会返回 0。
 - **明文 TCP**：无 TLS，公网部署需自行加通道加密。
-- **头像路径不一致**：上传写 `./images/avatar/`，下发读 `/home/voyager/build/images/avatar/`，部署前必须统一。
-- **目录不自动创建**：头像目录或数据库目录缺失会导致静默失败（仅打印日志）。
+- **目录不自动创建**：数据库目录缺失会导致静默失败（仅打印日志）；头像目录会在首次写入时自动创建。
 - **单线程同步 IO**：所有连接在同一事件循环中处理，SQLite 查询同步执行，不适合高并发场景。
 - **好友关系单向**：A 加 B 后 B 的好友列表中没有 A；删除同理。
 - **离线消息无 ACK**：补发后立即删除，客户端中途断开会丢消息。

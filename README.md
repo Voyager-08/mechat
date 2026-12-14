@@ -282,9 +282,8 @@ $env:MECHAT_SERVER_PORT = "6452"
 | 配置 | 位置 | 默认值 |
 |---|---|---|
 | 服务端监听端口 | `meChatServer/src/main.cpp` | `6452` |
-| 服务端数据库 | `meChatServer/src/chatserver.cpp` | `../sql/sqlite/mechat.sqlite` |
-| 服务端头像读取 | `meChatServer/src/chatserver.cpp` | `/home/voyager/build/images/avatar/{userId}.png`（硬编码） |
-| 服务端头像写入 | `meChatServer/src/chatserver.cpp` | `./images/avatar/{userId}.png` |
+| 服务端数据库 | `meChatServer/src/chatserver.cpp` | `../sql/sqlite/mechat.sqlite`（相对工作目录） |
+| 服务端头像目录 | `meChatServer/src/chatserver.cpp` | `./images/avatar/{userId}.png`（相对工作目录，写入时自动创建目录） |
 | 客户端服务器地址 | 环境变量 `MECHAT_SERVER_HOST` | `127.0.0.1` |
 | 客户端服务器端口 | 环境变量 `MECHAT_SERVER_PORT` | `6452` |
 | 客户端本地数据库 | `<当前工作目录>/sqlite/mechat.sqlite` | 自动创建表 |
@@ -308,7 +307,6 @@ $env:MECHAT_SERVER_PORT = "6452"
 ## 已知限制与后续计划
 
 - **密码明文存储**：服务端当前直接保存明文密码，生产环境应改为加盐哈希（如 Argon2 / bcrypt）。
-- **头像路径不一致**：上传头像写入工作目录下的 `./images/avatar/`，但下发时读取硬编码的 `/home/voyager/build/images/avatar/`，部署到其他机器时需改成同一路径。
 - **退出登录未处理**：`LOGOUT_REQUEST` 已在协议中定义，服务端分发逻辑暂未实现，目前依赖断开连接清理在线状态。
 - **在线状态上报**：服务端 `USER_STATUS` 广播已实现，但客户端尚未主动上报状态，实际在线状态以登录 / 断连为准。
 - **文件传输未接入**：客户端“朋友圈 / 收藏”为界面占位，普通文件发送信号未连接到网络层；头像上传已实现。
