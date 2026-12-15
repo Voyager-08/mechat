@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $qt = (Resolve-Path -LiteralPath $QtSdk).Path
 $repo = Split-Path -Parent $PSScriptRoot
-$dumpbin = (Get-Command dumpbin.exe -CommandType Application).Source
+$dumpbin = Get-Command dumpbin.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
 $cache = Join-Path $build 'CMakeCache.txt'
 if (-not (Select-String -LiteralPath $cache -Pattern '^CMAKE_BUILD_TYPE:[^=]+=Release$' -Quiet) -or
     -not (Select-String -LiteralPath $cache -Pattern '^VCPKG_TARGET_TRIPLET:[^=]+=x64-windows$' -Quiet)) {

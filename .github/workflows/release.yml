@@ -74,9 +74,10 @@ jobs:
           PRESET: windows-${{ matrix.component }}-release
           QT_PACKAGE: ${{ matrix.qt_package }}
         run: |
-          $cmake = (Get-Command cmake.exe -CommandType Application).Source
+          # Hosted runners can expose both standalone and Visual Studio tools.
+          $cmake = Get-Command cmake.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
           $ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
-          $ninja = (Get-Command ninja.exe -CommandType Application).Source
+          $ninja = Get-Command ninja.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
           & $cmake --preset $env:PRESET "-D${env:QT_PACKAGE}_ROOT=$env:QT_ROOT_DIR" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninja"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $cmake --build --preset $env:PRESET --parallel 3
