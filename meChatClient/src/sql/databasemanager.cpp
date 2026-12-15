@@ -11,11 +11,7 @@ DatabaseManager::DatabaseManager(QObject *parent) : QObject(parent), m_database(
     registerCustomTypes();
 }
 
-DatabaseManager::~DatabaseManager()
-{
-    //在这做防御性编程，~Database()已经调用了close()
-    m_database->close();
-}
+DatabaseManager::~DatabaseManager() = default;
 
 void DatabaseManager::startLoading(const QString &userId)
 {
