@@ -69,6 +69,28 @@ jobs:
           path: .deps/binary-cache
           key: ${{ runner.os }}-${{ runner.arch }}-msvc2022-release-vcpkg-${{ hashFiles('vcpkg.json') }}
 
+      - name: Provide pkg-config for vcpkg
+        shell: pwsh
+        run: |
+          # 固定版本 vcpkg 的 PKGCONFIG 获取脚本会下载已从 MSYS2 镜像下架的
+          # pkgconf 1~2.2.0-1（全部 404）。vcpkg 在检测到 PKG_CONFIG 环境变量时
+          # 会直接使用外部 pkg-config，因此优先用镜像自带的，缺失时用 chocolatey 补。
+          $candidates = @(
+            'C:\msys64\mingw64\bin\pkg-config.exe',
+            'C:\msys64\usr\bin\pkg-config.exe',
+            'C:\ProgramData\chocolatey\bin\pkg-config.exe'
+          )
+          $pkg = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $pkg) {
+            choco install pkgconfiglite -y --no-progress --limit-output
+            $pkg = 'C:\ProgramData\chocolatey\bin\pkg-config.exe'
+          }
+          if (-not (Test-Path -LiteralPath $pkg)) { throw "pkg-config unavailable after install attempt: $pkg" }
+          & $pkg --version
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "PKG_CONFIG=$pkg"
+          # vcpkg 构建端口时会清洗子进程环境，显式保留 PKG_CONFIG。
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "VCPKG_KEEP_ENV_VARS=PKG_CONFIG"
+
       - name: Configure, build and test with MSVC and vcpkg
         env:
           PRESET: windows-${{ matrix.component }}-release
