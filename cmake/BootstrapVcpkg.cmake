@@ -24,24 +24,22 @@ function(mechat_configure_vcpkg)
     endif()
 
     # Keep the dependency compiler in the same Visual Studio installation as
-    # the active developer environment. Explicit caller settings take priority.
-    if(CMAKE_HOST_WIN32 AND "$ENV{VCPKG_VISUAL_STUDIO_PATH}" STREQUAL "" AND
-       NOT "$ENV{VSINSTALLDIR}" STREQUAL "")
+    # the active developer environment, even if an older shell set a different VS.
+    if(CMAKE_HOST_WIN32 AND NOT "$ENV{VSINSTALLDIR}" STREQUAL "")
         file(TO_CMAKE_PATH "$ENV{VSINSTALLDIR}" visual_studio)
         cmake_path(NORMAL_PATH visual_studio)
         string(REGEX REPLACE "/$" "" visual_studio "${visual_studio}")
         set(ENV{VCPKG_VISUAL_STUDIO_PATH} "${visual_studio}")
     endif()
 
-    # CMake also accepts an explicit toolchain from the process environment.
-    if(CMAKE_TOOLCHAIN_FILE OR NOT "$ENV{CMAKE_TOOLCHAIN_FILE}" STREQUAL "")
+    if(NOT CMAKE_HOST_WIN32 AND (CMAKE_TOOLCHAIN_FILE OR NOT "$ENV{CMAKE_TOOLCHAIN_FILE}" STREQUAL ""))
         return()
     endif()
 
     set(local_root "${CMAKE_SOURCE_DIR}/.deps/vcpkg")
     if(VCPKG_ROOT)
-        set(vcpkg_root "${VCPKG_ROOT}")
-    elseif(NOT "$ENV{VCPKG_ROOT}" STREQUAL "")
+        file(TO_CMAKE_PATH "${VCPKG_ROOT}" vcpkg_root)
+    elseif(NOT CMAKE_HOST_WIN32 AND NOT "$ENV{VCPKG_ROOT}" STREQUAL "")
         set(vcpkg_root "$ENV{VCPKG_ROOT}")
     else()
         set(vcpkg_root "${local_root}")
@@ -49,25 +47,33 @@ function(mechat_configure_vcpkg)
     cmake_path(ABSOLUTE_PATH vcpkg_root BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" NORMALIZE)
     set(toolchain "${vcpkg_root}/scripts/buildsystems/vcpkg.cmake")
     if(CMAKE_HOST_WIN32)
+        # vcvars injects the VS bundle even on a new machine.
+        if((CMAKE_TOOLCHAIN_FILE AND NOT CMAKE_TOOLCHAIN_FILE STREQUAL toolchain) OR
+           (Z_VCPKG_ROOT_DIR AND NOT Z_VCPKG_ROOT_DIR STREQUAL vcpkg_root))
+            message(FATAL_ERROR "Expected ${toolchain}. Clear toolchain overrides and reset the CMake cache.")
+        endif()
+        set(ENV{VCPKG_ROOT} "${vcpkg_root}")
         set(vcpkg_executable "${vcpkg_root}/vcpkg.exe")
     else()
         set(vcpkg_executable "${vcpkg_root}/vcpkg")
+    endif()
+
+    if(CMAKE_HOST_WIN32 OR NOT EXISTS "${toolchain}")
+        find_package(Git REQUIRED)
+        file(READ "${CMAKE_SOURCE_DIR}/vcpkg.json" manifest)
+        string(JSON baseline GET "${manifest}" builtin-baseline)
     endif()
 
     if(NOT EXISTS "${toolchain}" OR NOT EXISTS "${vcpkg_executable}")
         if(NOT vcpkg_root STREQUAL local_root OR NOT MECHAT_VCPKG_AUTO_BOOTSTRAP)
             message(FATAL_ERROR
                 "vcpkg is not bootstrapped in ${vcpkg_root}. Bootstrap that checkout, point "
-                "VCPKG_ROOT to an existing installation, or use MECHAT_USE_VCPKG=OFF with "
-                "system Protobuf. To enable automatic setup, unset VCPKG_ROOT and set "
+                "VCPKG_ROOT to the pinned checkout. To enable automatic setup, unset VCPKG_ROOT and set "
                 "MECHAT_VCPKG_AUTO_BOOTSTRAP=ON.")
         endif()
 
         file(LOCK "${CMAKE_SOURCE_DIR}/.deps/vcpkg-bootstrap.lock" GUARD FUNCTION TIMEOUT 180)
         if(NOT EXISTS "${toolchain}")
-            find_package(Git REQUIRED)
-            file(READ "${CMAKE_SOURCE_DIR}/vcpkg.json" manifest)
-            string(JSON baseline GET "${manifest}" builtin-baseline)
             set(staging "${local_root}-bootstrap")
             if(EXISTS "${staging}" OR EXISTS "${local_root}")
                 message(FATAL_ERROR
@@ -108,5 +114,21 @@ function(mechat_configure_vcpkg)
         endif()
     endif()
 
+    if(CMAKE_HOST_WIN32)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${vcpkg_root}" rev-parse HEAD
+                        OUTPUT_VARIABLE revision OUTPUT_STRIP_TRAILING_WHITESPACE
+                        RESULT_VARIABLE result ERROR_QUIET)
+        if(NOT result STREQUAL "0" OR NOT revision STREQUAL baseline)
+            message(FATAL_ERROR "Expected vcpkg ${baseline} in ${vcpkg_root}. Clear VCPKG_ROOT overrides or move the mismatched checkout aside and reload.")
+        endif()
+        execute_process(COMMAND "${vcpkg_executable}" version OUTPUT_VARIABLE tool_version
+                        COMMAND_ERROR_IS_FATAL ANY)
+        string(REGEX MATCH "[0-9]+-[0-9]+-[0-9]+" tool_version "${tool_version}")
+        file(STRINGS "${vcpkg_root}/scripts/vcpkg-tool-metadata.txt" release REGEX "^VCPKG_TOOL_RELEASE_TAG=")
+        if(NOT release STREQUAL "VCPKG_TOOL_RELEASE_TAG=${tool_version}" OR NOT tool_version)
+            message(FATAL_ERROR "Unexpected vcpkg.exe version ${tool_version}. Re-run bootstrap-vcpkg.bat in ${vcpkg_root}.")
+        endif()
+        message(STATUS "meChat vcpkg ${tool_version}: ${vcpkg_executable} (baseline ${revision})")
+    endif()
     set(CMAKE_TOOLCHAIN_FILE "${toolchain}" CACHE FILEPATH "vcpkg toolchain" FORCE)
 endfunction()

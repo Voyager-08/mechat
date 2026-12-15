@@ -74,11 +74,14 @@ jobs:
           PRESET: windows-${{ matrix.component }}-release
           QT_PACKAGE: ${{ matrix.qt_package }}
         run: |
-          cmake --preset $env:PRESET "-D${env:QT_PACKAGE}_ROOT=$env:QT_ROOT_DIR"
+          $cmake = (Get-Command cmake.exe -CommandType Application).Source
+          $ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
+          $ninja = (Get-Command ninja.exe -CommandType Application).Source
+          & $cmake --preset $env:PRESET "-D${env:QT_PACKAGE}_ROOT=$env:QT_ROOT_DIR" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$ninja"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build --preset $env:PRESET --parallel 3
+          & $cmake --build --preset $env:PRESET --parallel 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --preset $env:PRESET
+          & $ctest --preset $env:PRESET
           exit $LASTEXITCODE
 
       - name: Package Qt, Protobuf and the Visual C++ runtime

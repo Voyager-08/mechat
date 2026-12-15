@@ -179,25 +179,24 @@ Windows 预设输出到 `build/msvc2022/<preset>/bin/`，Linux 预设输出到 `
 
 ### Windows 客户端与 CLion
 
-1. 用 Visual Studio Installer 安装 Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」工作负载，包含 v143 x64 工具集和 Windows 10 或 11 SDK。用 Qt 安装器选择 **Qt 6.12.1 MSVC 2022 64-bit**。安装 CMake、Ninja 和 Git。
-2. 将 Qt SDK 根目录写入 `Qt6_ROOT`，或在本机使用 [CMakeUserPresets.json.example](CMakeUserPresets.json.example)。可运行 `powershell -File scripts/bootstrap.ps1 -QtSdk <SDK目录>` 检查工具链、Windows SDK 和 Qt 版本。脚本在当前进程内激活 MSVC。
-3. 用 CLion 打开仓库根目录。首次使用时在工具链设置中选中 Visual Studio 2022 x64 并设为默认工具链。首个 Windows 预设是 `windows-client-debug`，只启用客户端。启用该 CMake profile 后选择 `meChatClient` 作为运行和调试目标，工作目录使用 `build/msvc2022/windows-client-debug/bin/`。若需指定 Qt DLL 搜索路径，将 `Qt6_ROOT/bin` 加到运行环境的 `PATH`。
-4. Debug 使用控制台子系统和动态 Debug CRT（`/MDd`）。Release 使用 Windows GUI 子系统和动态 Release CRT（`/MD`）。旧构建目录无需删除，新预设使用独立的 `build/msvc2022/` 路径。
+1. 安装 CLion、Git、Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」工作负载（v143 x64、Windows SDK）以及 Qt 官方 **6.12.1 MSVC 2022 64-bit** SDK。
+2. 在 CLion 的 **Settings → Build, Execution, Deployment → Toolchains** 中选择 Visual Studio 2022，架构选 amd64（x64），CMake、Ninja 和 LLDB 都选 Bundled。Windows 不支持 MinGW。
+3. 打开仓库根目录。在 **CMake** 中启用 `windows-client-debug` 或 `windows-client-release`，绑定上述工具链并指定 `Qt6_ROOT`。也可复制 [CMakeUserPresets.json.example](CMakeUserPresets.json.example) 为本机的 `CMakeUserPresets.json`，修改 SDK 路径并启用相应的本机预设。选择 `meChatClient`，工作目录用对应构建目录的 `bin/`。
+4. 重载后查看以 `meChat` 开头的配置输出。切换工具链或 SDK 后使用 **Reset Cache and Reload Project** 或脚本的 `-Fresh`。保留 `.deps/binary-cache`，清理构建目录前先备份程序写入的 SQLite、登录记录和头像。
 
-Windows 服务端使用单独的 `windows-server-*` 预设和 `Qt5_ROOT`。CI 使用 Qt 5.15.2 的 MSVC x64 动态 SDK。该 SDK 由 v142 编译，微软支持 v142 与较新的 v143 链接器和运行库的二进制兼容。两个应用的工程和 vcpkg 目标依赖均由 v143 构建。
+Windows 服务端用独立的 `windows-server-*` 预设与 `Qt5_ROOT`。客户端预设只查找 Qt 6。Debug 使用 /MDd，Release 使用 /MD。
 
-PowerShell 可直接配置、构建和测试。从 Visual Studio 2022 的 x64 Native Tools 终端启动 PowerShell，并设置 `Qt6_ROOT`。也可使用上面的本机预设指定 Qt SDK。
+在仓库根目录的 PowerShell 中执行环境检查、构建与测试。脚本会激活 VS 2022 x64 并调用同一套 CLion 的 CMake、Ninja 和 CTest。
 
 ```powershell
-cmake --preset windows-client-debug
-cmake --build --preset windows-client-debug
-ctest --preset windows-client-debug
-cmake --preset windows-client-release
-cmake --build --preset windows-client-release
-ctest --preset windows-client-release
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/bootstrap.ps1
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/bootstrap.ps1 -Config Debug -Test
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/bootstrap.ps1 -Config Release -Test
 ```
 
-也可执行 `powershell -File scripts/bootstrap.ps1 -Component Client -Config Debug -Build -Run`。脚本支持 `-QtSdk` 和 `-VcpkgRoot`。Trae / VS Code 可继续打开 `meChatClient/`，使用现有的构建和启动任务。VS Code 调试任务使用 C/C++ 扩展的 Windows 调试器。
+脚本按 `-ClionHome`、`CLION_HOME`、运行中的 CLion、Program Files 下的 JetBrains 安装目录依次定位 IDE。Qt 按 `-QtSdk`、`Qt6_ROOT`、系统盘 Qt 标准安装目录依次定位。自定义路径只写入本机配置。可用 `-Configure` 单独配置，`-Build` 构建，`-Run` 构建并启动。仅当前进程及其子进程使用调整后的 PATH。
+
+Windows CI 从运行器解析 CMake 和 Ninja 的绝对路径，并使用同目录下的 CTest。手工使用独立 CMake 时须在 x64 开发环境中显式传入 `-DCMAKE_MAKE_PROGRAM:FILEPATH=<Ninja 绝对路径>`。项目不会从 PATH 自动替换已选工具。
 
 客户端默认连接 `127.0.0.1:6452`。通过环境变量 `MECHAT_SERVER_HOST` 和 `MECHAT_SERVER_PORT` 指定其他服务端。SQLite、登录历史和头像相对客户端工作目录保存。
 
@@ -237,7 +236,8 @@ Windows Release 包包含程序、Qt 平台与 SQLite 插件、Protobuf 运行�
 
 默认 Manifest 构建使用 [vcpkg 2024.05.24](https://github.com/microsoft/vcpkg/tree/01f602195983451bc83e72f4214af2cbc495aa94) 的基线，解析到 Protobuf 3.21.12#3。这个版本可用 C++17 构建，且可以使用同一套包提供的代码生成器和运行库。测试只使用 CTest 和现有依赖。Qt 由各自 SDK 提供，客户端与服务端的 Qt 主版本独立。
 
-- 优先使用显式 `CMAKE_TOOLCHAIN_FILE`，其次是 CMake 参数或环境变量中的 `VCPKG_ROOT`，最后是 `.deps/vcpkg`。首次需要时自动下载固定提交并完成 bootstrap。设置 `-DMECHAT_VCPKG_AUTO_BOOTSTRAP=OFF` 可禁止自动初始化。
+- Windows 使用 `.deps/vcpkg`，忽略 VS 自动注入的环境变量 `VCPKG_ROOT`。首次配置按 `vcpkg.json` 中的提交初始化，后续检查 Git 提交与工具版本。用 `-DVCPKG_ROOT` 指定的已有仓库也须匹配该版本。Linux 可继续使用外部工具链、环境变量或系统依赖模式。
+- 首次下载需要访问 GitHub 和依赖源。可用 `-DMECHAT_VCPKG_AUTO_BOOTSTRAP=OFF` 禁止自动初始化。vcpkg 内部可能选用 VS 提供的 Ninja，实际路径见 `.deps/vcpkg/buildtrees/<包名>/` 下的 CMake 缓存与构建日志。项目不设置 `VCPKG_FORCE_SYSTEM_BINARIES`。
 - Windows 宿主和目标均使用 `x64-windows`，Linux GCC 均使用 `x64-linux`。Windows 的 Protobuf 头文件、库和宿主 `protoc` 均由 vcpkg Manifest 提供。禁止向 MSVC 构建引入其他 ABI 的二进制包。
 - 已安装依赖保留在各构建目录的 `vcpkg_installed/`。兼容的二进制包单独缓存于 `.deps/binary-cache/`，构建目录重建后可以恢复。缓存按 vcpkg ABI 匹配。
 - 可在启动 CMake 前设置 `VCPKG_BINARY_SOURCES` 自定义缓存来源。例如共享目录值可用 `clear;files,<共享目录>,readwrite`。该变量存在时完整采用用户配置。无匹配二进制包时从源码构建。离线可复用现有安装，也可通过本地缓存恢复兼容依赖。
